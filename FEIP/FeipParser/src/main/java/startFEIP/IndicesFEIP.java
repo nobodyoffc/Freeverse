@@ -71,6 +71,95 @@ public class IndicesFEIP {
 	public static void addNewMappings(ElasticsearchClient esClient) {
 		putKeyword(esClient, IndicesNames.FREER_HISTORY, "fid");
 		putKeyword(esClient, IndicesNames.NOBODY, "announcer");
+		rebuildStatementIfPublisherIsText(esClient);
+	}
+
+	private static final String STATEMENT_REBUILD = IndicesNames.STATEMENT + "_rebuild";
+
+	/**
+	 * The statement mapping once declared owner, active and lastHeight, none of which the parser
+	 * writes, and not publisher, which it does. Indices built from it got publisher through
+	 * dynamic mapping as analysed text, so an exact terms query on a mixed-case FID matched
+	 * nothing: clients had to query publisher.keyword as well. statement.json maps publisher as
+	 * wildcard now, like the other five Publish indices, but ES cannot change a field's type in
+	 * place, so an index built before that is rebuilt here: copied aside, recreated from the
+	 * current mapping, and copied back. Statements are never updated, so the copy is the whole
+	 * index. A run interrupted between the delete and the copy back finds the aside copy on the
+	 * next start and finishes from it.
+	 */
+	static void rebuildStatementIfPublisherIsText(ElasticsearchClient esClient) {
+		String index = IndicesNames.STATEMENT;
+		try {
+			boolean haveIndex = !EsUtils.noSuchIndex(esClient, index);
+			boolean haveAside = !EsUtils.noSuchIndex(esClient, STATEMENT_REBUILD);
+			if (haveIndex && publisherIsWildcard(esClient, index)) {
+				if (haveAside) EsUtils.deleteIndex(esClient, STATEMENT_REBUILD);
+				return;
+			}
+			if (!haveIndex && !haveAside) return;
+			String mapping = loadMapping("statement.json");
+			if (mapping == null) return;
+
+			if (haveIndex) {
+				// A stale aside copy from a run that failed before the delete is not trusted:
+				// the live index is the authority until it is gone.
+				if (haveAside) EsUtils.deleteIndex(esClient, STATEMENT_REBUILD);
+				log.info("Rebuilding {}: its publisher field is analysed text, not wildcard.", index);
+				if (!created(esClient, STATEMENT_REBUILD, mapping)) return;
+				long copied = copy(esClient, index, STATEMENT_REBUILD);
+				long had = count(esClient, index);
+				if (copied != had) {
+					log.error("Rebuilding {} stopped: copied {} of {} documents. {} is untouched.",
+							index, copied, had, index);
+					return;
+				}
+				EsUtils.deleteIndex(esClient, index);
+			}
+			if (!created(esClient, index, mapping)) return;
+			long restored = copy(esClient, STATEMENT_REBUILD, index);
+			long aside = count(esClient, STATEMENT_REBUILD);
+			if (restored != aside) {
+				log.error("Rebuilding {}: restored {} of {} documents. {} is kept; restart to retry.",
+						index, restored, aside, STATEMENT_REBUILD);
+				return;
+			}
+			EsUtils.deleteIndex(esClient, STATEMENT_REBUILD);
+			log.info("Rebuilt {} with publisher as wildcard: {} statements.", index, restored);
+		} catch (Exception e) {
+			log.error("Rebuilding {} failed. Queries on publisher keep needing publisher.keyword.", index, e);
+		}
+	}
+
+	private static boolean publisherIsWildcard(ElasticsearchClient esClient, String index) throws IOException {
+		var mappings = esClient.indices().getMapping(g -> g.index(index)).result().get(index);
+		if (mappings == null || mappings.mappings() == null) return false;
+		var publisher = mappings.mappings().properties().get("publisher");
+		// No publisher at all means no statement was ever written; recreating is harmless then,
+		// and it lands the right mapping before the first one is.
+		return publisher != null && publisher.isWildcard();
+	}
+
+	/**
+	 * Create from the mapping and check it took: EsUtils.createIndex logs and swallows a failure,
+	 * and a reindex into a missing index would create it with the dynamic mapping being escaped.
+	 */
+	private static boolean created(ElasticsearchClient esClient, String index, String mapping) throws IOException {
+		EsUtils.createIndex(esClient, index, mapping);
+		if (!EsUtils.noSuchIndex(esClient, index) && publisherIsWildcard(esClient, index)) return true;
+		log.error("Rebuilding {} stopped: {} could not be created with publisher as wildcard.",
+				IndicesNames.STATEMENT, index);
+		return false;
+	}
+
+	private static long copy(ElasticsearchClient esClient, String from, String to) throws IOException {
+		esClient.reindex(r -> r.source(s -> s.index(from)).dest(d -> d.index(to))
+				.refresh(true).waitForCompletion(true));
+		return count(esClient, to);
+	}
+
+	private static long count(ElasticsearchClient esClient, String index) throws IOException {
+		esClient.indices().refresh(r -> r.index(index));
+		return esClient.count(c -> c.index(index)).count();
 	}
 
 	private static void putKeyword(ElasticsearchClient esClient, String index, String field) {
