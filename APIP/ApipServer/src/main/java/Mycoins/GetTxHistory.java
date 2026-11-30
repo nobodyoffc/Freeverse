@@ -67,7 +67,12 @@ public class GetTxHistory extends HttpServlet {
                 }
             }
 
+            // Cashes come back sorted by cd ascending (for input selection), not by time, and
+            // mempool cashes are appended last. Sort newest first; unconfirmed (no birthTime) on top.
             List<Map<String, Object>> result = new ArrayList<>(txMap.values());
+            result.sort(Comparator.comparing(
+                    (Map<String, Object> t) -> (Long) t.get("time"),
+                    Comparator.nullsFirst(Comparator.reverseOrder())));
             System.out.println("[GetTxHistory] Found " + result.size() + " transactions");
             return result;
         } catch (Exception e) {
