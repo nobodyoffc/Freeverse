@@ -37,6 +37,29 @@ import static constants.FieldNames.*;
 import static constants.IndicesNames.SWAP_PRICE;
 import static constants.Values.ASC;
 
+/**
+ * /swapHall/v1/swapPrice — lists swap price records (SwapPriceData) from the swap_price index,
+ * newest first (sorted by time desc, then sid asc).
+ * <p>
+ * GET is free and reads the parameters from the URL query string. POST is encrypted and reads
+ * them from {@code fcdsl.other} in the request body. All values are strings:
+ * <ul>
+ *   <li>{@code sid}       – swap service ID. When given, only that service's prices are returned
+ *                           and {@code gTick}/{@code mTick} are ignored.</li>
+ *   <li>{@code gTick}     – ticker of the goods side of the pair (e.g. "fch"). Used only when
+ *                           {@code sid} is absent.</li>
+ *   <li>{@code mTick}     – ticker of the money side of the pair. Used only when {@code sid} is
+ *                           absent; can be combined with {@code gTick}.</li>
+ *   <li>{@code startTime} – lower bound on the record's {@code time}, inclusive. Unix time in
+ *                           milliseconds, e.g. 1795877919025.</li>
+ *   <li>{@code endTime}   – upper bound on the record's {@code time}, exclusive. Milliseconds.</li>
+ *   <li>{@code size}      – maximum number of records to return; defaults to 50.</li>
+ *   <li>{@code last}      – paging cursor: the comma-separated {@code last} values from the
+ *                           previous reply (its time and sid), to fetch the next page.</li>
+ * </ul>
+ * {@code sid}, {@code gTick} and {@code mTick} are matched in lower case. With no parameters,
+ * the newest 50 records across all services are returned.
+ */
 @WebServlet(ApipApiNames.SwapHallPath + ApipApiNames.SwapPrice)
 public class SwapPrices extends HttpServlet {
     private final Settings settings = Initiator.settings;
