@@ -172,6 +172,8 @@ Throughout this section, `content` and `data` name the two **sections of the bod
 
 The plaintext input to the seal is the complete body framing of FIMP0 §Body Framing: `contentLen + content + dataLen + data`. Section 1 holds what would have been the plaintext `content` (see FIMP1 §5 for per-ContentType schemas); section 2 holds the raw binary payload, if any. Both are inside the seal.
 
+`EDIT` and `DELETE` (withdraw), replies and mentions follow FIMP0 §Message Conventions §1-3. A withdraw MAY be applied to an original that is still sealed for want of its symkey; an edit waits until the original is open. The team's owner and its managers may post an announcement (FIMP0 §Message Conventions §4), judged against the receiver's current record of the FEIP18 team; a `[ANNOUNCEMENT]` text from any other member is an ordinary message. Invitations and transfers are signalled to the person concerned by the P2P notices of FIMP0 §Message Conventions §5, which are hints only.
+
 ### 4.2. SYMKEY (proactive push)
 
 The owner pushes the team symkey to a single member. Used after rotation (§3.3, §3.4), and optionally to a member who has just joined (§3.2).
@@ -384,6 +386,8 @@ The owner controls the symkey. A malicious or compromised owner can:
 
 A malicious or compromised **manager** can invite an FID it controls. Once that FID signs `join`, every member's device answers its `SYMKEY` requests automatically (§9.7), and it can read every message under every version those members hold. That includes history from before it joined. Inviting is therefore as sensitive as handing out the key, and owners SHOULD appoint managers on that basis. A manager can also dismiss a member, but cannot rotate. A dismissal on its own removes the member from the on-chain list and does not cut off its access to messages until the owner rotates (§3.3).
 
+A manager can also post announcements (§4.1), which every member is asked to confirm. That is a channel for persuasion, not for access, but members' clients present it with the group's authority.
+
 These trust assumptions are inherent to the owner-and-manager model of FEIP18. For groups that require less trusted ownership, FIMP has no answer; the application layer MUST select participants accordingly.
 
 ### 9.3. Forward secrecy
@@ -459,6 +463,7 @@ Amendments made within version 3, during development:
 5. Recovery asks the message's sender automatically, and the retry limit is a MUST with persisted state, counted per responder rather than per question (§7.4).
 6. Refused requests join the distribution record (§9.7).
 7. The lifecycle (§1-§3, §9.2) is restated against the FEIP18 operations that actually exist: create with the owner as sole member, invite then join, leave and dismiss, managers, transfer and take over. Earlier drafts described an owner-only "add member / remove member" that FEIP18 never had. Joiners get their first key by request, and a manager's invite is called out as equivalent to granting the key. After a removal the owner's implementation SHOULD prompt for rotation, with no wire message involved (§3.3).
+8. Edit and withdraw, replies, mentions, and announcements by the owner and managers are defined, in FIMP0 §Message Conventions (§4.1, §9.2).
 
 **None of these changes the wire**, so none requires a new version number under the rule at the end of this section: every one is either a constraint on the value carried in an existing field or a local record that is never transmitted. A build implementing them exchanges bytes with a build that does not; what differs is which values are minted and which messages are stored.
 

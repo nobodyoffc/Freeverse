@@ -15,6 +15,7 @@
 - [Delivery Channels](#delivery-channels)
 - [DOCK Conventions](#dock-conventions)
 - [Identifiers](#identifiers)
+- [Message Conventions](#message-conventions)
 - [Changes from Version 2](#changes-from-version-2)
 - [Changes from Version 1](#changes-from-version-1)
 - [Protocol Document Structure](#protocol-document-structure)
@@ -230,14 +231,15 @@ FIMP is a language-agnostic protocol. Any platform able to produce and consume t
 |`body`|byte string|Yes (flag)|Conditional|**The only private field.** Carries both the textual and the binary payload, framed as described in §3. Present whenever the message has any payload at all. When the mode seals at the IM layer, `body` holds the sealed bytes and nothing else in the envelope is encrypted. See [Encryption Model](#encryption-model).|
 |`symkeyVersion`|uint32|Yes (flag)|Conditional|Identifies which version of the per-room or per-team symkey sealed `body`. REQUIRED whenever `body` is sealed symmetrically (Room, Team). MUST NOT be set otherwise. Read as **unsigned**; see [Symkey id](#symkey-id).|
 |`requestType`|enum `RequestType`|Yes (flag)|Conditional|Set when `contentType` is `REQUEST`. See [Enumerations](#enumerations).|
-|`requestId`|string|Yes (flag)|Conditional|For `RESPONSE` and `RECEIPT` content types, the `id` of the message being answered or acknowledged.|
-|`replyToId`|string|Yes (flag)|No|`id` of the message being replied to.|
+|`requestId`|string|Yes (flag)|Conditional|For `RESPONSE` and `RECEIPT`, the `id` of the message being answered or acknowledged. For `REACTION`, `EDIT` and `DELETE`, the `id` of the message acted on (see [Message Conventions §1](#1-edit-and-withdraw)).|
+|`replyToId`|string|Yes (flag)|No|`id` of the message being replied to, in the same thread. See [Message Conventions §2](#2-replies).|
 |`threadId`|string|Yes (flag)|No|Thread group identifier.|
 |`content`|string|No (inside `body`)|Conditional|Textual payload. Not a wire field since version 2: it is the first section **inside** `body`. For TEXT, plain text; for HAT, JSON of a `Hat` object; for STREAM/VOICE, metadata JSON; for REQUEST, request data; for ROOM_INFO, JSON of a `RoomInfo`; for ROOM_LEAVE, the `roomId`.|
 |`data`|bytes|No (inside `body`)|Conditional|Binary payload. Not a wire field since version 2: it is the second section **inside** `body`, carried as **raw bytes** (version 1's Base64 `dataBase64` string is removed). Used by STREAM, VOICE, HISTORY (carries the kCipher) and other binary content types.|
 |`senderPubkey`|33 bytes|Yes (trailer)|Yes|The author's compressed secp256k1 public key. See [Message Signing](#message-signing).|
 |`signature`|64 bytes|Yes (trailer)|Yes|Schnorr signature by `senderPubkey` over every envelope byte before the trailer. See [Message Signing](#message-signing).|
-|`roadIds`, `dockId`, `deliveryMethod`, `status`, `deliveredAt`, `readAt`, `senderName`, `unread`, `pinned`, `deleted`|various|No (local-only)|No|Local delivery state, UI cache, soft-delete flag. MUST NOT cross the wire.|
+|`roadIds`, `dockId`, `dockUrl`, `deliveryMethod`, `status`, `deliveredAt`, `readAt`, `senderName`, `unread`, `pinned`, `deleted`|various|No (local-only)|No|Local delivery state, UI cache, local delete flag. MUST NOT cross the wire.|
+|`editedAt`, `editId`, `editHistory`, `withdrawn`, `withdrawnAt`|various|No (local-only)|No|The folded result of edits and a withdraw, kept on the original. MUST NOT cross the wire. See [Message Conventions §1.6](#16-local-state).|
 
 The version 1 fields `dataBase64` and `cipher` no longer exist. Their roles are taken by the `data` section of `body` and by sealing `body` itself, respectively.
 
@@ -486,8 +488,8 @@ Descriptions below refer to the `content` and `data` sections of `body` (§[The 
 |9|`RECEIPT`|Delivery or read acknowledgment. `requestId` references the original message; `content` is `"delivered"` or `"read"`.|
 |10|`PRESENCE`|Online status update.|
 |11|`REACTION`|Reaction (typically an emoji) to a message. `content` is the reaction; `requestId` is the target message.|
-|12|`EDIT`|Edit of a previous message. `requestId` is the original; `content` is the new body.|
-|13|`DELETE`|Soft delete of a previous message. `requestId` is the target.|
+|12|`EDIT`|The author's edit of an earlier `TEXT` message. `requestId` is the original (never an earlier edit); `content` is the new text. See [Message Conventions §1](#1-edit-and-withdraw).|
+|13|`DELETE`|The author's **withdraw** of an earlier message. `requestId` is the target; `content` is a short fallback line for clients that predate withdraw. See [Message Conventions §1](#1-edit-and-withdraw).|
 |14|`FORWARD`|Forwarded message envelope.|
 |15|`ROOM_INFO`|Room metadata bundle (Room mode only). `content` is a `RoomInfo` JSON, see FIMP2.|
 |16|`ROOM_LEAVE`|Room leave notification (Room mode only). `content` is the `roomId`.|
@@ -628,7 +630,7 @@ A DOCK URL is an endpoint, not a string. Implementations MUST compare DOCK URLs 
 
 Receivers MUST de-duplicate on the message's `(senderId, id)`, as required by [Message Signing §4](#4-receive-checks). De-duplicating by DockItem id alone is not sufficient: a verbatim replay is stored under a new DockItem id. Receivers MAY additionally skip DockItem ids they have already routed, to save decoding. The dedup window MUST cover at least the longest expected DOCK retention period.
 
-Group items (Square, Team, Room) are addressed to an entity and one stored copy serves every member. Recipients cannot delete DOCK items. FAPI13 permits `dock.delete` only by the item's sender (FAPI13 §5.2), and an unwanted item simply expires. A sender MUST NOT delete a group item it has posted merely because some members have fetched it: one stored copy serves every member, and deleting it removes it for members who have not fetched it yet.
+Group items (Square, Team, Room) are addressed to an entity and one stored copy serves every member. Recipients cannot delete DOCK items. FAPI13 permits `dock.delete` only by the item's sender (FAPI13 §5.2), and an unwanted item simply expires. A sender MUST NOT delete a group item it has posted merely because some members have fetched it: one stored copy serves every member, and deleting it removes it for members who have not fetched it yet. Withdrawing the message is the exception: there the author *wants* it gone for those members, and deletes the item on purpose ([Message Conventions §1.4](#14-sending-a-withdraw)).
 
 ## Identifiers
 
@@ -669,6 +671,150 @@ Version numbers below **1,000,000,000** are pre-timestamp counters (1, 2, 3, ...
 
 Two devices minting in the *same second* for the same entity -- possible only for two devices holding one identity's key, partitioned from each other -- produce two distinct keys at one version. Receivers MUST tolerate this rather than assume it away: see FIMP2 §7.2 and FIMP4 §7.2, which require that a stored symkey is never overwritten and that a receiver holding two keys at one version tries each.
 
+## Message Conventions
+
+The rules in this section change no byte of the envelope. They give meaning to fields and ContentTypes that version 3 already carries (`requestId`, `replyToId`, `EDIT`, `DELETE`) and to the text of a `TEXT` message. They are nevertheless part of the interoperation contract: two clients that apply them differently show the same conversation differently. Every rule here applies to all four modes unless it says otherwise.
+
+The reference implementations keep these rules in transport-independent classes with shared test vectors: FC-AJDK `MessageAmend`, `Mentions`, `Announcements` and their tests; Freer Mac `MessageAmend`, `Mentions`, `Announcements` and their tests. A conformant implementation SHOULD pass the same vectors.
+
+### 1. Edit and withdraw
+
+An author may **edit** a text message they sent, or **withdraw** any message they sent, for a short window after sending it. Both are *amendments*: ordinary signed messages, sent to the same thread as the original, that name the original in `requestId`. An amendment is not a transcript row; it changes one.
+
+#### 1.1. Wire form
+
+|Field|`EDIT`|`DELETE` (withdraw)|
+|---|---|---|
+|`type`, `targetId`|the original's|the original's|
+|`senderId`|the original's `senderId`|the original's `senderId`|
+|`requestId`|the original's `id`|the original's `id`|
+|`content`|the new text, not blank|a short human-readable line, e.g. "[Withdrew a message]"|
+|`data`|absent|absent|
+|`timestamp`|when the amendment was signed|when the amendment was signed|
+|sealing|as for any message of the mode|as for any message of the mode|
+
+An `EDIT` MUST name the **original**, never an earlier `EDIT`. The versions of a message therefore form a flat list keyed to one id, and the order in which edits arrive does not matter.
+
+A withdraw's `content` is read only by clients that predate this section, which show it as a plain message in place of the withdrawn one. Current clients MUST NOT show it.
+
+#### 1.2. The window
+
+`WINDOW` is **10 minutes** (600,000 ms). An amendment is valid only if
+
+```
+0 <= amendment.timestamp - original.timestamp <= WINDOW
+```
+
+Both timestamps are the **signed** ones. A receiver MUST NOT measure the window against its own clock: a member offline for a day fetches the original and its edit together, and its clock says nothing about when either was written. An author can forge their own timestamps, but that only lets them amend their own message late, which is no worse than sending a new message.
+
+A sender SHOULD offer edit and withdraw only for a message it has actually sent (not pending or failed) while `now - original.timestamp <= WINDOW`. If sending is delayed after the user asked -- for instance by the DOCK delete of §1.4 -- the sender MAY sign the amendment with `min(now, original.timestamp + WINDOW)`.
+
+#### 1.3. Receiving
+
+A receiver applies an amendment, after the receive checks of [Message Signing §4](#4-receive-checks), only if all of the following hold. Otherwise it MUST discard the amendment.
+
+1. Its `requestId` names a message that is not itself an amendment.
+2. Its verified sender equals the original's `senderId`. Only the author can amend.
+3. Its `type` and `targetId` equal the original's. An amendment cannot move a message between threads.
+4. It falls inside the window (§1.2).
+5. For an `EDIT`: the original is a `TEXT` message, and the new `content` is not blank after trimming whitespace.
+
+An amendment from a sender the receiver blocks (for example, a blacklisted P2P sender) MAY be dropped like any other message from them.
+
+**Order.** An amendment can arrive before its original, or -- in a sealed mode -- before the symkey that opens it. The receiver MUST NOT discard it for that reason. It SHOULD hold the amendment against the original's id and apply it when the original arrives, is opened, or is imported from a history file. A withdraw needs no content, so it MAY be applied to an original whose body cannot yet be opened. An edit MUST wait until the original is open.
+
+**Edits.** Every version -- the original's text and each edit's -- is ordered by its signed timestamp. At equal times the original sorts first, and edits sort by `id`. The latest version is shown; earlier versions SHOULD be kept and MAY be shown (for example behind an "edited" tag). A receiver MUST keep at most **20** versions per message, the shown one included, and MUST discard any edit beyond that. An edit whose `id` is already among the versions is a duplicate and changes nothing.
+
+**Withdraw.** A withdraw wins over everything. The receiver MUST drop the original's `content`, `data`, sealed `body` and every earlier version, and SHOULD show a placeholder in its place ("This message was withdrawn"). Edits that arrive after a withdraw change nothing.
+
+#### 1.4. Sending a withdraw
+
+The author's client SHOULD first delete the original's DOCK item, where it is the item's sender (FAPI13 §5.2), and only then send the withdraw. The DOCK delete is the only real erasure: it stops delivery to members who have not fetched the item yet. The client therefore needs to remember which DOCK, and which item, holds each message it sends (`dockUrl`, `dockId`).
+
+An item that a DOCK forwarded on the author's behalf (FAPI13 forwarding, `targetDockUrl`) is filed at the target DOCK under the forwarding server's identity, so the author cannot delete it there. The withdraw notice still goes out.
+
+#### 1.5. What a withdraw cannot do
+
+A withdraw asks well-behaved clients to forget a message. It cannot erase a copy that a recipient already holds, has exported, or has read. Implementations SHOULD say this plainly to the author and MUST NOT present withdraw as deletion from every device. Local deletion ("delete on this device") is a separate, local-only action that sends nothing.
+
+#### 1.6. Local state
+
+Amendments themselves are not transcript rows. Their effect is folded into the original and stored there, so a history file (FIMP1 §6.4, FIMP4 §5) carries the result and the amendments never need to be applied again. In local-storage JSON (General Rule 7) the original carries:
+
+|Key|Type|Meaning|
+|---|---|---|
+|`editedAt`|int64|signed timestamp of the version now in `content`; absent if never edited|
+|`editId`|string|`id` of the `EDIT` that produced the version now in `content`|
+|`editHistory`|array of `{content, at, editId}`|earlier versions, oldest first; the original's text has a null `editId`|
+|`withdrawn`|boolean|the author withdrew it|
+|`withdrawnAt`|int64|signed timestamp of the withdraw|
+|`dockUrl`|string|the DOCK holding this message's item (sender side, for §1.4)|
+
+These keys are local-only and MUST NOT cross the wire.
+
+#### 1.7. Compatibility
+
+`EDIT` and `DELETE` have held ordinals 12 and 13 since version 1, so these rules need no wire change. A client that does not apply them shows an edit as a new message carrying the new text, and a withdraw as its fallback `content` line, or drops both.
+
+### 2. Replies
+
+A reply sets `replyToId` to the `id` of the message it answers. That message MUST be in the same thread (`type` and `targetId`). The reply's own `content` is the reply only: a sender MUST NOT copy the quoted text into it, because the quote would then outlive a withdraw or an edit of the original.
+
+A receiver shows the quote from **its own copy** of the original: its author and its current text (after edits), or a placeholder when that copy has been withdrawn, or "message not available" when the receiver does not hold it.
+
+### 3. Mentions
+
+A mention is **text**. There is no wire field for it. A sender writes `@` followed by the person's CID, or by their FID if they have no CID, into the text of a `TEXT` message. Every client shows that text as it is; a receiver that finds its own CID or FID after an `@` treats itself as mentioned.
+
+Mentions are counted only in group threads (Square, Team, Room) and only in `TEXT` messages, after edits are applied. A P2P message is always addressed to its reader, so a mention there adds nothing.
+
+A mention token is found as follows:
+
+1. An `@` starts a token only at the start of the text or right after a whitespace character, so `a@b` is not a mention of `b`. *Whitespace* is any Unicode whitespace or space-separator character.
+2. The name runs from the character after `@` up to, not including, the first whitespace, the next `@`, or one of these characters:
+
+   ```
+   , . ; : ! ? ) ] } > " '  ，。；：！？、）】》」』
+   ```
+
+   The full-width marks matter because Chinese follows a name with punctuation and no space: `@张三，你好` mentions `张三`.
+3. An `@` with an empty name is not a token.
+4. The receiver compares each name, exactly and case-sensitively, with its own CID and its own FID.
+
+A mention grants nothing and notifies nobody beyond what the message already does; how a client highlights it is local.
+
+### 4. Announcements
+
+An announcement is a notice from whoever runs a Team or a Room, which every member is asked to open and confirm. It is a `TEXT` message whose `content` starts with the exact prefix
+
+```
+[ANNOUNCEMENT]
+```
+
+followed by the announcement's text. It is sealed, stored and delivered like any other group text, so a client that has never heard of announcements still shows the words.
+
+A receiver treats a message as an announcement only if all of the following hold. Otherwise it is an ordinary message.
+
+1. `type` is `TEAM` or `ROOM`. Square and P2P have no announcements.
+2. `contentType` is `TEXT`, `content` begins with the prefix (no leading characters), and the text after the prefix is not empty once leading and trailing Unicode whitespace is trimmed.
+3. The message is not withdrawn or locally deleted.
+4. The **verified sender** runs the group: for a Team, its owner or one of its managers in the receiver's current record of the FEIP18 team (FIMP4); for a Room, its owner (FIMP2). Anyone can type the prefix; this check is what makes it an announcement.
+
+An announcement can be withdrawn (§1) but SHOULD NOT be edited: members may already have confirmed what it said. To change one, the sender withdraws it and posts a new one. Confirmation is local to each member and sends nothing.
+
+### 5. Team notices
+
+A team invitation or transfer recorded on chain is announced to the person concerned by a P2P `TEXT` message:
+
+```
+[TEAM_INVITE]<teamId>|<teamName>
+[TEAM_TRANSFER]<teamId>|<teamName>
+```
+
+The sender writes the `teamId` in place of the name when the team has none. The receiver splits at the first `|`; a `teamId` that is empty or contains whitespace makes the notice invalid.
+
+A notice is **a hint, never a fact**: anyone can send one naming any team. A receiver SHOULD use it only to prompt the user, and MUST re-read the team on chain before joining or taking it over. A receiver SHOULD NOT show the raw prefixed text. It MAY show the notice as a system row or only as a prompt. A notice from a known Nobody FID (FEIP4) MUST NOT be actionable.
+
 ## Changes from Version 2
 
 Version 3 is wire-incompatible with version 2. There is no negotiation and no dual-format support. It was first drafted as `FIMP0V3_Signing_Proposal` (2026-09-17), which this document supersedes.
@@ -692,6 +838,22 @@ As for version 2, both clients change together; there is no interoperation windo
 - **Decoders** reject version 2 envelopes, verify the trailer before anything else, then proceed as in version 2.
 - **Stored history** is unaffected; it is local JSON. Implementations MAY store the trailer to allow later re-verification.
 - **In-flight version 2 items** on a DOCK will not decode after the upgrade and are discarded on fetch, exactly as version 1 items were at the previous break.
+
+### Additions within version 3
+
+These were added after version 3 was first published. None changes the wire, so none requires a new version number (General Rule 10): each gives meaning to a field or ContentType that version 3 already carries, or to the text of a message.
+
+|#|Addition|Section|
+|---|---|---|
+|1|`EDIT` and `DELETE` (withdraw) are defined: author only, same thread, a 10-minute window between signed timestamps, flat version list capped at 20, withdraw wins, out-of-order amendments held.|[Message Conventions §1](#1-edit-and-withdraw)|
+|2|A withdrawing author deletes its own DOCK item before sending the notice, an exception to the rule against deleting group items.|[Message Conventions §1.4](#14-sending-a-withdraw), [Dedup](#dedup)|
+|3|Local-only keys for the folded edit and withdraw state.|[Message Conventions §1.6](#16-local-state)|
+|4|`replyToId` stays inside the thread; quotes come from the receiver's own copy.|[Message Conventions §2](#2-replies)|
+|5|Mentions are `@CID` or `@FID` text, found by fixed token rules.|[Message Conventions §3](#3-mentions)|
+|6|Team and Room announcements are `[ANNOUNCEMENT]` texts from the group's owner or managers.|[Message Conventions §4](#4-announcements)|
+|7|The existing `[TEAM_INVITE]` and `[TEAM_TRANSFER]` P2P notices are documented.|[Message Conventions §5](#5-team-notices)|
+
+Clients that predate these additions interoperate with clients that implement them; what they lose is shown in each section.
 
 ## Changes from Version 1
 

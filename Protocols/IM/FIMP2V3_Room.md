@@ -207,6 +207,8 @@ Every Room chat message is encrypted under the current symkey. The wire envelope
 
 Receivers decrypt using the symkey for the cited `symkeyVersion`. If the symkey is unknown, see §5.2.
 
+`EDIT` and `DELETE` (withdraw), replies and mentions follow FIMP0 §Message Conventions §1-3. A withdraw MAY be applied to an original that is still sealed for want of its symkey; an edit waits until the original is open. The room owner, and only the owner, may post an announcement (FIMP0 §Message Conventions §4); a `[ANNOUNCEMENT]` text from any other member is an ordinary message.
+
 #### Plaintext schema
 
 The plaintext input to the seal is the complete body framing of FIMP0 §Body Framing: `contentLen + content + dataLen + data`. Section 1 (`content`) holds what would have been the plaintext `content` -- for `TEXT`, the text body; for `STREAM`/`VOICE`, the metadata JSON described in FIMP1 §5.2 / §5.3; for `HAT`, the `Hat` JSON. Section 2 (`data`) holds the raw binary payload, if any.
@@ -545,6 +547,7 @@ Amendments made within version 3, during development:
 4. A key is stored only from the owner, from the receiver's own FID, or as the answer to a request this device still holds a record of, `ROOM_INFO` responses included (§4.4, §8.6).
 5. Recovery asks the message's sender automatically; the retry limit is a MUST with persisted state, counted per responder, and rises from one minute to two to match FIMP4 (§7.4).
 6. Refused requests join the distribution record (§8.7).
+7. Edit and withdraw, replies, mentions and owner announcements are defined, in FIMP0 §Message Conventions (§4.1).
 
 **None of these changes the wire**, so none requires a new version number: every one is either a constraint on the value carried in an existing field or a local record that is never transmitted. A build implementing them exchanges bytes with a build that does not; what differs is which values are minted and which messages are stored.
 

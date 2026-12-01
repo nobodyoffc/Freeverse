@@ -129,6 +129,8 @@ Throughout this section, `content` and `data` name the two **sections of the bod
 
 Senders post the binary wire format to the square's DOCK; see §6.
 
+`EDIT` and `DELETE` (withdraw), replies and mentions follow FIMP0 §Message Conventions §1-3. A Square has no announcements: a `[ANNOUNCEMENT]` text is an ordinary message (FIMP0 §Message Conventions §4). Because a Square is plaintext, a withdraw cannot hide what any reader of the DOCK has already seen; the DOCK delete of FIMP0 §Message Conventions §1.4 only stops later fetches.
+
 ### 4.2. Disallowed ContentTypes
 
 The following ContentTypes are NOT used in Square mode and senders MUST NOT emit them with `type = SQUARE`:
@@ -226,6 +228,8 @@ Changes from FIMP3V2:
 2. The DOCK is stated not to check membership. Receivers MUST discard messages from non-members, re-reading the square once before doing so (§8.2); previously a SHOULD against `DockItem.sender`.
 3. A client may read a square as soon as its join is broadcast, and MUST NOT post until the join is confirmed (§3.2, §8.1).
 4. Receivers de-duplicate on `(senderId, id)` and discard messages not addressed to the square (§6, §9.5).
+
+Additions within version 3, none of which changes the wire: edit and withdraw, replies and mentions are defined in FIMP0 §Message Conventions, and Squares are stated to have no announcements (§4.1).
 
 Changes from FIMP3V1, retained from version 2, are confined to the envelope: `content` and `dataBase64` are no longer envelope fields but the two sections of the single `body` field, with binary data raw rather than Base64; and inline payload size is governed by the destination's resolved budget (FIMP0V3 §Payload Sizing) rather than a fixed constant. Square's IM layer remains plaintext, so the sealing changes of FIMP1V2 / FIMP2V2 / FIMP4V2 did not apply here.
 

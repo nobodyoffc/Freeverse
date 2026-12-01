@@ -247,13 +247,15 @@ A RECEIPT MUST NOT itself trigger a RECEIPT.
 |ContentType|Required fields|Description|
 |---|---|---|
 |`REACTION`|`requestId` = target message id; `content` = reaction string (typically a single emoji)|Add a reaction to a previous message.|
-|`EDIT`|`requestId` = original message id; `content` = new body|Edit a previous text message.|
-|`DELETE`|`requestId` = target message id|Soft-delete a previous message.|
+|`EDIT`|`requestId` = original message id; `content` = new text|The author's edit of an earlier `TEXT` message, within the window. See FIMP0 §Message Conventions §1.|
+|`DELETE`|`requestId` = target message id; `content` = fallback line for old clients|The author's withdraw of an earlier message, within the window. See FIMP0 §Message Conventions §1.|
 |`FORWARD`|`content` = forwarded body or preview; `replyToId` MAY reference the original|Forward a message.|
 |`TYPING`|none|Indicates the sender is typing. Receivers SHOULD treat as ephemeral.|
 |`PRESENCE`|`content` = presence JSON|Online status. Receivers SHOULD treat as ephemeral. Implementations MAY omit a UI presence indicator.|
 
-REACTION, EDIT, and DELETE address messages by `id` (16-char hex). The receiver applies them to its local view of the conversation.
+REACTION, EDIT, and DELETE address messages by `id` (16-char hex). The receiver applies them to its local view of the conversation. For EDIT and DELETE it MUST first apply the checks of FIMP0 §Message Conventions §1.3: same author, same conversation, inside the 10-minute window measured between the two signed timestamps.
+
+A reply sets `replyToId` (FIMP0 §Message Conventions §2). Mentions are not counted in P2P (FIMP0 §Message Conventions §3). The `[TEAM_INVITE]` and `[TEAM_TRANSFER]` notices are P2P `TEXT` messages; see FIMP0 §Message Conventions §5.
 
 ## 6. Request / Response
 
@@ -390,6 +392,8 @@ Changes from FIMP1V2:
 2. Receivers de-duplicate on `(senderId, id)` rather than `DockItem.id`, and discard messages not addressed to them (§9.1).
 3. Every P2P message with a payload is sealed on the DOCK and ROAD channels, control messages included; receivers SHOULD check the seal's pubkey against the sender (§7.5).
 4. Imported HISTORY files carry no signatures; their messages MUST be presented as unverified (§6.4).
+
+Additions within version 3, none of which changes the wire: EDIT and DELETE (withdraw) are defined in FIMP0 §Message Conventions §1, replies in §2, and team notices in §5 (§5.6).
 
 Changes from FIMP1V1, retained from version 2:
 
