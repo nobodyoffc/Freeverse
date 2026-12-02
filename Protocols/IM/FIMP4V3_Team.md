@@ -245,6 +245,8 @@ A member requests team symkeys from any current member: the current one, one nam
 
 The three content forms are one form. A bare `teamId` asks for whatever the responder holds as current; a single version is a list of one; a comma-separated list asks for each of them. Implementations MUST parse all three with one parser and answer them on one path, and MUST NOT treat the single-version form as a different kind of request from the batch.
 
+**Which id an answer carries.** The request's `id` is the canonical one. A requester MAY also set `requestId` on its request, and if it does it MUST set it equal to `id`; a responder echoes the request's `requestId` when present and its `id` otherwise. A requester records its ask under that id before the request leaves (§7.4), so whichever field a responder reads, the answer matches. Earlier Android clients kept the ask under a nonce in `requestId` that differed from `id`, and the rule above is what lets their answers and requests interoperate.
+
 The responder MUST verify that the requester is a current team member (per the on-chain record at `lastHeight ≥ request.timestamp`'s confirmed block) before responding. Non-members MUST be refused.
 
 A request from a non-member SHOULD also be reported to the local quarantine / stranger-detection layer.
@@ -257,7 +259,7 @@ The rules below govern a batch in either form.
 
 A request MUST NOT name more than **64** versions, and a responder MUST answer at most the first 64 in ascending version order, ignoring the rest. A member needing more than 64 versions sends more than one request. See §9.8 for why the bound exists; the responder's half of it is what makes it a defence, since a requester that disregards the limit is exactly the case it is there for.
 
-Entries the responder cannot read as a positive integer are **skipped, not grounds for refusing the request**: a list of eight versions with one malformed entry in it is still seven keys the asker needs. A request in which no entry is readable, or which names no version at all, has nothing to answer and is ignored.
+Entries the responder cannot read as a positive integer are **skipped, not grounds for refusing the request**: a list of eight versions with one malformed entry in it is still seven keys the asker needs. A tail after the colon in which no entry is readable is read as the bare form, a request for the current key: earlier clients sent the literal `":latest"`, and that is what it meant.
 
 Versions SHOULD be de-duplicated and sent in ascending order, so that the same set of missing versions always produces the same request and a responder's cooldown (§7.4) can recognise a repeat.
 

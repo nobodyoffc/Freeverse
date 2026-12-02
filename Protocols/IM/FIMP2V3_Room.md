@@ -228,6 +228,8 @@ Push of a complete `RoomInfo` snapshot to a single recipient. Used for invites a
 |`content`|`RoomInfo` JSON (§2.2)|
 |`symkeyVersion`|the version contained in the `RoomInfo`|
 
+`senderId` is the owner, or any member answering a `ROOM_INFO` request (§5.1). For a room the receiver already holds, "the owner" is the owner on the receiver's own record, never the `owner` field of the `RoomInfo` being received. A `ROOM_INFO` from anyone else is accepted only on the terms §4.4 sets for a key -- from the receiver's own FID, or carrying a `requestId` matching a request this device still has a record of -- and the receiver takes the key from it and nothing else: name, description, `home`, `owner` and `members` are the owner's to change (§3.5, §8.6). A member able to rewrite `home` could redirect where every other member's copy of the room posts. A `ROOM_INFO` for a room the receiver does not hold is an invitation (§3.3), decided by a person.
+
 For a `ROOM_INFO` message, the body is NOT sealed under the room symkey and `symkeyVersion` MUST NOT be set. Being a P2P-addressed message, its body follows the P2P sealing rules of FIMP1V3 §7 -- sealed to the recipient's pubkey when it crosses a DOCK or ROAD, plaintext on a direct FUDP session. Note that an invitee does not yet hold the room symkey, which is precisely what this message delivers, so symkey sealing would be circular; the `symkey` field inside the JSON is already wrapped asymmetrically to the invitee.
 
 ### 4.3. ROOM_LEAVE
@@ -358,6 +360,8 @@ Request room symkeys from any current member: the current one, one named version
 
 The three content forms are one form. A bare `roomId` asks for whatever the responder holds as current; a single version is a list of one; a comma-separated list asks for each of them. Implementations MUST parse all three with one parser and answer them on one path, and MUST NOT treat the single-version form as a different kind of request from the batch.
 
+**Which id an answer carries.** The request's `id` is the canonical one. A requester MAY also set `requestId` on its request, and if it does it MUST set it equal to `id`; a responder echoes the request's `requestId` when present and its `id` otherwise. A requester records its ask under that id before the request leaves (§7.4), so whichever field a responder reads, the answer matches. Earlier Android clients kept the ask under a nonce in `requestId` that differed from `id`, and the rule above is what lets their answers and requests interoperate.
+
 The responder MUST verify that the requester is a current member of the room before responding. Non-members MUST be refused, as MUST requests for rooms the responder has locally deactivated (`active = false`).
 
 ### 5.3. SYMKEY_HISTORY (deprecated)
@@ -368,7 +372,7 @@ The rules below govern a batch in either form.
 
 A request MUST NOT name more than **64** versions, and a responder MUST answer at most the first 64 in ascending version order, ignoring the rest. A member needing more than 64 versions sends more than one request. See §8.8 for why the bound exists; the responder's half of it is what makes it a defence, since a requester that disregards the limit is exactly the case it is there for.
 
-Entries the responder cannot read as a positive integer are **skipped, not grounds for refusing the request**: a list of eight versions with one malformed entry in it is still seven keys the asker needs. A request in which no entry is readable, or which names no version at all, has nothing to answer and is ignored.
+Entries the responder cannot read as a positive integer are **skipped, not grounds for refusing the request**: a list of eight versions with one malformed entry in it is still seven keys the asker needs. A tail after the colon in which no entry is readable is read as the bare form, a request for the current key: earlier clients sent the literal `":latest"`, and that is what it meant.
 
 Versions SHOULD be de-duplicated and sent in ascending order, so that the same set of missing versions always produces the same request and a responder's rate limit (§7.4) can recognise a repeat.
 
