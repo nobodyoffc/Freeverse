@@ -19,56 +19,71 @@ public class BtcAddrConverter {
         byte[] addressBytes = new byte[25];
         addressBytes[0] = 0x00; // Mainnet
         System.arraycopy(hash160, 0, addressBytes, 1, 20);
-        byte[] checksum = Arrays.copyOfRange(hash256(addressBytes), 0, 4);
+        // The checksum covers the version byte and hash160 only, not its own 4 bytes
+        byte[] checksum = Arrays.copyOfRange(hash256(Arrays.copyOf(addressBytes, 21)), 0, 4);
         System.arraycopy(checksum, 0, addressBytes, 21, 4);
         return Base58.encode(addressBytes);
     }
 
+    /**
+     * The hash160 of a native SegWit v0 key address (bc1q..., P2WPKH).
+     *
+     * <p>BIP173 keeps the witness version as its own 5-bit value ahead of the
+     * 5-bit program. Converting the version together with the program, as BCH
+     * CashAddr does with its version byte, reads a different hash.
+     *
+     * @throws IllegalArgumentException when it is not a valid mainnet P2WPKH address
+     */
     public static byte[] bech32ToHash160(String bech32Address) {
-        // Split human-readable part and data part
-        int pos = bech32Address.lastIndexOf('1');
-        String hrp = bech32Address.substring(0, pos);
-        String data = bech32Address.substring(pos + 1);
-        
-        // Convert characters to 5-bit values
+        if (bech32Address == null) throw new IllegalArgumentException("Address is null");
+        String address = bech32Address.trim();
+        if (!address.equals(address.toLowerCase()) && !address.equals(address.toUpperCase())) {
+            throw new IllegalArgumentException("Mixed-case bech32 address");
+        }
+        address = address.toLowerCase();
+        int pos = address.lastIndexOf('1');
+        if (pos < 1 || address.length() - pos - 1 < 7) {
+            throw new IllegalArgumentException("Not a bech32 address");
+        }
+        String hrp = address.substring(0, pos);
+        if (!hrp.equals("bc")) throw new IllegalArgumentException("Not a Bitcoin mainnet address: " + hrp);
+
+        String data = address.substring(pos + 1);
         int[] values = new int[data.length()];
         for (int i = 0; i < data.length(); i++) {
             values[i] = CHARSET.indexOf(data.charAt(i));
+            if (values[i] < 0) throw new IllegalArgumentException("Invalid bech32 character: " + data.charAt(i));
         }
-        
-        // Remove the checksum (last 6 characters)
-        int[] dataValues = Arrays.copyOfRange(values, 0, values.length - 6);
-        
-        // Convert from 5-bit to 8-bit
-        int[] converted = convertBits(dataValues, 5, 8, false);
-        
-        // Skip the witness version byte
-        byte[] result = new byte[converted.length - 1];
-        for (int i = 1; i < converted.length; i++) {
-            result[i - 1] = (byte) converted[i];
-        }
-        
+        int[] hrpValues = hrpExpand(hrp);
+        int[] all = new int[hrpValues.length + values.length];
+        System.arraycopy(hrpValues, 0, all, 0, hrpValues.length);
+        System.arraycopy(values, 0, all, hrpValues.length, values.length);
+        if (polymod(all) != 1) throw new IllegalArgumentException("Bad bech32 checksum");
+
+        // values = [witness version][5-bit program...][6 checksum values]
+        if (values[0] != 0) throw new IllegalArgumentException("Not a witness v0 address");
+        int[] program = convertBits(Arrays.copyOfRange(values, 1, values.length - 6), 5, 8, false);
+        if (program.length != 20) throw new IllegalArgumentException("Not a P2WPKH address: program is " + program.length + " bytes");
+
+        byte[] result = new byte[20];
+        for (int i = 0; i < 20; i++) result[i] = (byte) program[i];
         return result;
     }
 
+    /** The native SegWit v0 key address (bc1q..., P2WPKH) of a hash160. */
     public static String hash160ToBech32(byte[] hash160) {
-        // For P2WPKH, we need exactly 20 bytes of hash160
-        if (hash160.length != 20) {
+        if (hash160 == null || hash160.length != 20) {
             throw new IllegalArgumentException("Hash160 must be 20 bytes for P2WPKH");
         }
-        
-        // Witness version 0 + hash160
-        int[] witnessProgram = new int[hash160.length + 1];
-        witnessProgram[0] = 0; // Witness version 0
-        for (int i = 0; i < hash160.length; i++) {
-            witnessProgram[i + 1] = hash160[i] & 0xff;
-        }
-        
-        // Convert to 5-bit values - this is the critical part
-        int[] converted = convertBits(witnessProgram, 8, 5, true);
-        
-        // Create the full address with human-readable part
-        return bech32Encode("bc", converted);
+        int[] program = new int[20];
+        for (int i = 0; i < 20; i++) program[i] = hash160[i] & 0xff;
+        int[] converted = convertBits(program, 8, 5, true);
+
+        // The witness version is a 5-bit value of its own, not part of the converted program.
+        int[] data = new int[converted.length + 1];
+        data[0] = 0;
+        System.arraycopy(converted, 0, data, 1, converted.length);
+        return bech32Encode("bc", data);
     }
 
     private static String bech32Encode(String hrp, int[] data) {
