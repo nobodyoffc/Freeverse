@@ -15,7 +15,7 @@ public class Token extends FcObject {
 	private String minCddPerIssue;
 	private String maxIssuesPerAddr;
 	/** Record id of the FEIP24 Image shown as this token's logo; shown only if its publisher is the deployer. */
-	private String cover;
+	private String logo;
 	private Boolean closed;
 	
 	private String deployer;
@@ -178,11 +178,11 @@ public class Token extends FcObject {
 		this.lastHeight = lastHeight;
 	}
 
-	public String getCover() {
-		return cover;
+	public String getLogo() {
+		return logo;
 	}
 
-	public void setCover(String cover) {
-		this.cover = cover;
+	public void setLogo(String logo) {
+		this.logo = logo;
 	}
 }

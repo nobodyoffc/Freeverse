@@ -25,6 +25,9 @@ public class TokenOpData {
     private String minCddPerIssue;
     private String maxIssuesPerAddr;
     /** Record id of the FEIP24 Image shown as this token's logo. */
+    private String logo;
+    /** The name {@code logo} had until 2026-12-04. Read on old deploys only; never write it. */
+    @Deprecated
     private String cover;
     private List<TokenHistory.FidAmount> issueTo;
     private List<TokenHistory.FidAmount> transferTo;
@@ -62,7 +65,7 @@ public class TokenOpData {
     public static final Map<String, String[]> OP_FIELDS = new HashMap<>();
     static {
         OP_FIELDS.put(Op.DEPLOY.toLowerCase(), new String[]{FieldNames.NAME, FieldNames.DESC, FieldNames.CONSENSUS_ID, FieldNames.CAPACITY,
-                FieldNames.DECIMAL, FieldNames.TRANSFERABLE, FieldNames.CLOSABLE, FieldNames.OPEN_ISSUE, FieldNames.MAX_AMT_PER_ISSUE, FieldNames.MIN_CDD_PER_ISSUE, FieldNames.MAX_ISSUES_PER_ADDR, FieldNames.COVER});
+                FieldNames.DECIMAL, FieldNames.TRANSFERABLE, FieldNames.CLOSABLE, FieldNames.OPEN_ISSUE, FieldNames.MAX_AMT_PER_ISSUE, FieldNames.MIN_CDD_PER_ISSUE, FieldNames.MAX_ISSUES_PER_ADDR, FieldNames.LOGO});
         OP_FIELDS.put(Op.ISSUE.toLowerCase(), new String[]{FieldNames.TOKEN_ID, FieldNames.ISSUE_TO});
         OP_FIELDS.put(Op.TRANSFER.toLowerCase(), new String[]{FieldNames.TOKEN_ID, FieldNames.TRANSFER_TO});
         OP_FIELDS.put(Op.DESTROY.toLowerCase(), new String[]{FieldNames.TOKEN_IDS});
@@ -80,10 +83,10 @@ public class TokenOpData {
                 maxAmtPerIssue, minCddPerIssue, maxIssuesPerAddr, null);
     }
 
-    /** As above, with {@code cover}: the record id of a FEIP24 Image published by the deployer, or null. */
+    /** As above, with {@code logo}: the record id of a FEIP24 Image published by the deployer, or null. */
     public static TokenOpData makeDeploy(String name, String desc, String consensusId,
                                          String capacity, String decimal, Boolean transferable, Boolean closable, Boolean openIssue,
-                                         String maxAmtPerIssue, String minCddPerIssue, String maxIssuesPerAddr, String cover) {
+                                         String maxAmtPerIssue, String minCddPerIssue, String maxIssuesPerAddr, String logo) {
         TokenOpData data = new TokenOpData();
         data.setOp(Op.DEPLOY.toLowerCase());
         data.setName(name);
@@ -97,7 +100,7 @@ public class TokenOpData {
         data.setMaxAmtPerIssue(maxAmtPerIssue);
         data.setMinCddPerIssue(minCddPerIssue);
         data.setMaxIssuesPerAddr(maxIssuesPerAddr);
-        data.setCover(cover);
+        data.setLogo(logo);
         return data;
     }
 
@@ -261,10 +264,20 @@ public class TokenOpData {
         this.transferTo = transferTo;
     }
 
+    public String getLogo() {
+        return logo;
+    }
+
+    public void setLogo(String logo) {
+        this.logo = logo;
+    }
+
+    @Deprecated
     public String getCover() {
         return cover;
     }
 
+    @Deprecated
     public void setCover(String cover) {
         this.cover = cover;
     }

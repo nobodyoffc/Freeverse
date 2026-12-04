@@ -96,9 +96,9 @@ Lowercase `op` strings: **`create`**, **`update`**, **`join`**, **`leave`** (see
 |---|---|---|---|
 |`op`|Y|String|`"update"`|
 |`squareId`|Y|String|Existing square **`id`**.|
-|`name`|N|String|At least one of **`name`** or **`home`** MUST be non-null in the op (reference rejects if both null).|
-|`home`|N|Object|Optional map update.|
-|`desc`|N|String|Optional.|
+|`name`|Y|String|New display name.|
+|`home`|N|Object|Optional; removed when absent.|
+|`desc`|N|String|Optional; removed when absent.|
 
 **Consensus rules**
 
@@ -106,7 +106,7 @@ Lowercase `op` strings: **`create`**, **`update`**, **`join`**, **`leave`** (see
 8. **Signer MUST be in `members`.**
 9. Let **`cdd`** be this operation’s **CDD** (from tx context). **`cdd`** MUST NOT be null and MUST satisfy **`cdd` ≥ `cddToUpdate`** stored on the square; otherwise reject.
 10. After success: **`cddToUpdate` ← `cdd + 1`**; **`tCdd` ← `tCdd + cdd`** (null-safe).
-11. Non-null op fields overwrite **`name`**, **`desc`**, **`home`** on the entity.
+11. **The update replaces the whole metadata record:** **`name`**, **`desc`** and **`home`** are set to what the op carries, and a field the op leaves out is **removed**. The current namer states the full record, not only what they change.
 12. Append **signer** to **`namers`** (set union in reference).
 13. Refresh last-* fields.
 
@@ -234,6 +234,7 @@ Lowercase `op` strings: **`create`**, **`update`**, **`join`**, **`leave`** (see
 
 |Version|Date|Summary|
 |---|---|---|
+|4|2026-12-04|**update** now requires **`name`** and replaces `name` / `desc` / `home` as a whole (absent = removed); before, any non-null field overwrote and the rest were kept, and an update with only `home` was valid. An index built before this change needs a FEIP reparse.|
 |4|2026-03-23|Current spec: protocol **`name` `Square`**, fields **`squareId` / `squareIds`**; matches `Feip.SQUARE` and parser gate `ver` ≥ 4.|
 |3|—|Earlier naming: **`Group`** protocol name and **`gid` / `gids`** in `data` (and related types). Superseded by v4 naming; not accepted by reference **makeSquare** when `ver` &lt; 4.|
 |≤2|—|Legacy; reference ignores `ver` &lt; 4.|

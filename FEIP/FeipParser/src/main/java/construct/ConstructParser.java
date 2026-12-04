@@ -656,6 +656,7 @@ public class ConstructParser {
 					protocol.setDesc(protocolHist.getDesc());
 					protocol.setPrePid(protocolHist.getPrePid());
 					protocol.setHome(protocolHist.getHome());
+					protocol.setWaiters(protocolHist.getWaiters());
 
 					protocol.setTitle(protocolHist.getType() + protocolHist.getSn() + "V" + protocolHist.getVer() + "_" + protocolHist.getName() + "(" + protocolHist.getLang() + ")");
 					protocol.setOwner(protocolHist.getSigner());
@@ -722,6 +723,7 @@ public class ConstructParser {
 				protocol.setDesc(protocolHist.getDesc());
 				protocol.setPrePid(protocolHist.getPrePid());
 				protocol.setHome(protocolHist.getHome());
+				protocol.setWaiters(protocolHist.getWaiters());
 				protocol.setTitle(protocolHist.getType() + protocolHist.getSn() + "V" + protocolHist.getVer() + "_" + protocolHist.getName() + "(" + protocolHist.getLang() + ")");
 				protocol.setLastTxId(protocolHist.getId());
 				protocol.setLastTime(protocolHist.getTime());

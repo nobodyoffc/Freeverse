@@ -18,6 +18,7 @@ public class TeamOpData {
 	private String[] accounts;
 	private String consensusId;
 	private String desc;
+	private String logo;
 	private Map<String, String> home;
 	private String transferee;
 	private String confirm;
@@ -84,6 +85,11 @@ public class TeamOpData {
 	}
 
 	public static TeamOpData makeCreate(String stdName, String consensusId, Map<String, String> localNames, String[] waiters, String[] accounts, String desc, Map<String, String> home) {
+		return makeCreate(stdName, consensusId, localNames, waiters, accounts, desc, home, null);
+	}
+
+	/** As above, with {@code logo}: the record id of a FEIP24 Image published by the owner, or null. */
+	public static TeamOpData makeCreate(String stdName, String consensusId, Map<String, String> localNames, String[] waiters, String[] accounts, String desc, Map<String, String> home, String logo) {
 		TeamOpData data = new TeamOpData();
 		data.setOp(Op.CREATE.toLowerCase());
 		data.setStdName(stdName);
@@ -93,10 +99,19 @@ public class TeamOpData {
 		data.setAccounts(accounts);
 		data.setDesc(desc);
 		data.setHome(home);
+		data.setLogo(logo);
 		return data;
 	}
 
 	public static TeamOpData makeUpdate(String tid, String stdName, String consensusId, Map<String, String> localNames, String[] waiters, String[] accounts, String desc, Map<String, String> home) {
+		return makeUpdate(tid, stdName, consensusId, localNames, waiters, accounts, desc, home, null);
+	}
+
+	/**
+	 * An update replaces every editable field of the team: pass the full intended record.
+	 * A null field (including {@code logo}) is removed from the team, not kept.
+	 */
+	public static TeamOpData makeUpdate(String tid, String stdName, String consensusId, Map<String, String> localNames, String[] waiters, String[] accounts, String desc, Map<String, String> home, String logo) {
 		TeamOpData data = new TeamOpData();
 		data.setOp(Op.UPDATE.toLowerCase());
 		data.setTid(tid);
@@ -107,6 +122,7 @@ public class TeamOpData {
 		data.setAccounts(accounts);
 		data.setDesc(desc);
 		data.setHome(home);
+		data.setLogo(logo);
 		return data;
 	}
 
@@ -314,5 +330,13 @@ public class TeamOpData {
 
 	public void setHome(Map<String, String> home) {
 		this.home = home;
+	}
+
+	public String getLogo() {
+		return logo;
+	}
+
+	public void setLogo(String logo) {
+		this.logo = logo;
 	}
 }

@@ -99,8 +99,9 @@ public class OrganizationParser {
 					log.info("SquareId is null");
 					return null;
 				}
-				if(squareRaw.getName()==null && squareRaw.getHome()==null){
-					log.info("Name and home are both null");
+				// An update replaces the whole record, so it must carry the name.
+				if(squareRaw.getName()==null){
+					log.info("Name is null");
 					return null;
 				}
 				squareHist.setSquareId(squareRaw.getSquareId());
@@ -286,9 +287,7 @@ public class OrganizationParser {
 					return false;
 				}
 
-				if(squareHist.getName()!=null)square.setName(squareHist.getName());
-				if(squareHist.getDesc()!=null)square.setDesc(squareHist.getDesc());
-				if(squareHist.getHome()!=null)square.setHome(squareHist.getHome());
+				applyUpdate(square, squareHist);
 
 				Set<String> namerSet = new HashSet<String>();
 				for(String namer: square.getNamers()) {
@@ -444,6 +443,7 @@ public class OrganizationParser {
 				if(teamRaw.getDesc()!=null)teamHist.setDesc(teamRaw.getDesc());
 				if(teamRaw.getConsensusId()!=null)teamHist.setConsensusId(teamRaw.getConsensusId());
 				if(teamRaw.getHome()!=null)teamHist.setHome(teamRaw.getHome());
+				if(teamRaw.getLogo()!=null)teamHist.setLogo(publish.PublishParser.coverOrNull(teamRaw.getLogo()));
 
 				break;
 
@@ -529,6 +529,7 @@ public class OrganizationParser {
 				if(teamRaw.getDesc()!=null)teamHist.setDesc(teamRaw.getDesc());
 				if(teamRaw.getConsensusId()!=null)teamHist.setConsensusId(teamRaw.getConsensusId());
 				if(teamRaw.getHome()!=null)teamHist.setHome(teamRaw.getHome());
+				if(teamRaw.getLogo()!=null)teamHist.setLogo(publish.PublishParser.coverOrNull(teamRaw.getLogo()));
 
 				break;
 			case "agree consensus":
@@ -642,6 +643,40 @@ public class OrganizationParser {
 		return teamHist;
 	}
 
+	/**
+	 * A team update replaces every editable field with what the op carried: a field the op left
+	 * out is removed, not kept. consensusId is required on update; changing it makes every member
+	 * but the owner agree again.
+	 */
+	static void applyUpdate(Team team, TeamHistory teamHist) {
+		team.setStdName(teamHist.getStdName());
+		team.setLocalNames(teamHist.getLocalNames());
+		team.setWaiters(teamHist.getWaiters());
+		team.setAccounts(teamHist.getAccounts());
+		team.setDesc(teamHist.getDesc());
+		team.setHome(teamHist.getHome());
+		team.setLogo(teamHist.getLogo());
+
+		if(teamHist.getConsensusId()!=null && !teamHist.getConsensusId().equals(team.getConsensusId())) {
+			team.setConsensusId(teamHist.getConsensusId());
+			Set<String> memberSet = new HashSet<String>();
+			if(team.getMembers()!=null) {
+				for(String m:team.getMembers()) {
+					if(m.equals(team.getOwner()))continue;
+					memberSet.add(m);
+				}
+			}
+			team.setNotAgreeMembers(memberSet.toArray(new String[0]));
+		}
+	}
+
+	/** A square update replaces name, desc and home with what the op carried (absent = removed). */
+	static void applyUpdate(Square square, SquareHistory squareHist) {
+		square.setName(squareHist.getName());
+		square.setDesc(squareHist.getDesc());
+		square.setHome(squareHist.getHome());
+	}
+
 	public boolean parseTeam(ElasticsearchClient esClient, TeamHistory teamHist) throws Exception {
 		if(teamHist==null || teamHist.getOp()==null){
 			log.info("Team history is null or OP is null");
@@ -663,6 +698,7 @@ public class OrganizationParser {
 					if(teamHist.getConsensusId() !=null)team.setConsensusId(teamHist.getConsensusId());
 					if(teamHist.getDesc() !=null)team.setDesc(teamHist.getDesc());
 					if(teamHist.getHome() !=null)team.setHome(teamHist.getHome());
+					team.setLogo(teamHist.getLogo());
 
 					String[] activeMembers = new String[1];
 					activeMembers[0]=teamHist.getSigner();
@@ -875,36 +911,7 @@ public class OrganizationParser {
 					return false;
 				}
 
-				team.setStdName(teamHist.getStdName());
-				if(teamHist.getLocalNames() !=null) team.setLocalNames(teamHist.getLocalNames());
-				if(teamHist.getWaiters()!=null)team.setWaiters(teamHist.getWaiters());
-				if(teamHist.getAccounts()!=null)team.setAccounts(teamHist.getAccounts());
-				if(teamHist.getDesc() !=null) team.setDesc(teamHist.getDesc());
-				if(teamHist.getHome() !=null) team.setHome(teamHist.getHome());
-
-				if(teamHist.getConsensusId() !=null) {
-					if(team.getConsensusId()!=null) {
-						if(! team.getConsensusId().equals(teamHist.getConsensusId())) {
-							team.setConsensusId(teamHist.getConsensusId());
-
-							Set<String>memberSet = new HashSet<String>();
-							for(String m:team.getMembers()) {
-								if(m.equals(team.getOwner()))continue;
-								memberSet.add(m);
-							}
-							team.setNotAgreeMembers(memberSet.toArray(new String[memberSet.size()]));
-						}
-					}else {
-						team.setConsensusId(teamHist.getConsensusId());
-
-						Set<String>memberSet = new HashSet<String>();
-						for(String m:team.getMembers()) {
-							if(m.equals(team.getOwner()))continue;
-							memberSet.add(m);
-						}
-						team.setNotAgreeMembers(memberSet.toArray(new String[memberSet.size()]));
-					}
-				}
+				applyUpdate(team, teamHist);
 
 				team.setLastTxId(teamHist.getId());
 				team.setLastTime(teamHist.getTime());

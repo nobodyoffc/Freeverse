@@ -27,7 +27,7 @@ public class TokenHistory extends FcObject {
 	private String minCddPerIssue;
 	private String maxIssuesPerAddr;
 	/** Record id of the FEIP24 Image shown as this token's logo; shown only if its publisher is the deployer. */
-	private String cover;
+	private String logo;
 	private List<FidAmount> issueTo;
 	private List<FidAmount> transferTo;
 
@@ -220,11 +220,11 @@ public class TokenHistory extends FcObject {
 		this.transferTo = transferTo;
 	}
 
-	public String getCover() {
-		return cover;
+	public String getLogo() {
+		return logo;
 	}
 
-	public void setCover(String cover) {
-		this.cover = cover;
+	public void setLogo(String logo) {
+		this.logo = logo;
 	}
 }

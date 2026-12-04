@@ -264,7 +264,7 @@ Submit a numeric rating for someone else’s protocol, weighted by the transacti
 |active|Boolean|Whether the definition is active.|
 |closed|Boolean|Whether the definition is permanently closed.|
 |closeStatement|String|Reserved on entity; not set by the v7 reference `close` path (statement lives on history).|
-|waiters|List\<String\>|Present on the model; the v7 reference parser does not persist `waiters` onto the entity (only on history when supplied).|
+|waiters|List\<String\>|Set from **publish** and replaced on **update** (absent = removed), like the other fields. Until 2026-12-04 the reference parser kept `waiters` on history only and never wrote it to the entity.|
 
 #### ProtocolHistory (keyed by txid `id`, one row per successful operation)
 

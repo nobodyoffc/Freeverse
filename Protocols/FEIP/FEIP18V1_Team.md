@@ -61,6 +61,7 @@ The **Team** protocol defines **owner-managed** on-chain organizations: a stable
 |`desc`|Optional description.|
 |`home`|Optional `Map<String,String>` links (cf. [FEIP9](FEIP9V1_Home.md)).|
 |`waiters`, `accounts`|Optional FID lists from **create** / **update**.|
+|`logo`|Optional **record id of a [FEIP24 Image](FEIP24V1_Image.md)** (its `imageId`, 64 hex digits) shown as the team's logo. Shown only when that Image was published by the current **owner**. See [Logo](#logo).|
 |`members`|Current member FIDs.|
 |`memberNum`|`members.length` (maintained explicitly).|
 |`exMembers`|FIDs who left or were dismissed.|
@@ -112,13 +113,13 @@ Use **FeipOp** values (case as serialized in JSON, typically lowercase where sin
 
 #### 1. create
 
-- **Fields:** `stdName` (required), `consensusId` (required), optional `localNames`, `waiters`, `accounts`, `desc`, `home`. **`tid` MUST be absent** on create.
+- **Fields:** `stdName` (required), `consensusId` (required), optional `localNames`, `waiters`, `accounts`, `desc`, `home`, `logo`. **`tid` MUST be absent** on create.
 - **Effect:** New team; `id` = `tid` = txid; `owner` = signer; `members` = [signer]; `managers` = [signer]; `active` = true; CDD checks (global + duplicate in reference).
 
 #### 2. update
 
-- **Fields:** `tid`, `stdName`, `consensusId` required in **makeTeam**; optional other profile fields.
-- **Effect:** Only **`owner`** may update. If **`consensusId`** in the op **differs** from stored, update consensus and set **`notAgreeMembers`** (reference: non-owner members, with a second pass that may set all members in edge cases — see code).
+- **Fields:** `tid`, `stdName`, `consensusId` required; optional `localNames`, `waiters`, `accounts`, `desc`, `home`, `logo`.
+- **Effect:** Only **`owner`** may update, and only an **active** team. **An update replaces the whole editable record:** `stdName`, `localNames`, `waiters`, `accounts`, `desc`, `home` and `logo` are each set to what the op carries, and a field the op leaves out is **removed** from the team, not kept. A writer therefore sends the full intended record, not only the fields it changes. If **`consensusId`** differs from the stored one, it is replaced and **`notAgreeMembers`** is set to every member except the owner; an unchanged `consensusId` leaves `notAgreeMembers` as it was.
 
 #### 3. join
 
@@ -180,6 +181,15 @@ Use **FeipOp** values (case as serialized in JSON, typically lowercase where sin
 - **Fields:** `tid`, `rate` integer **0–5** inclusive.
 - **Optional `cause`:** free text saying **why**, carried with the rating and stored on **TeamHistory**. Omit the field entirely when there is no reason to give; a client MUST NOT carve it as an empty string. Counts against the OP_RETURN size limit like any other field.
 - **Effect:** Signer **must not** be **owner**; requires sufficient **CDD** on the op; updates **`tRate`** as CDD-weighted average with **`tCdd`**.
+
+### Logo
+
+`logo` names the image shown with the team. It is a reference to an Image record, as `cover` is in the publish protocols ([FEIP21 Cover](FEIP21V1_Text.md#cover)) and as `logo` is in [FEIP20 Token](FEIP20V1_Token.md#logo).
+
+1. It is the **record id** (`imageId`, the txid of the Image's **publish**) of a [FEIP24 Image](FEIP24V1_Image.md), written as 64 hex digits, given on **create** or **update**. The reference parser stores it lowercase and drops any other value, keeping the rest of the op.
+2. A reader looks the Image up by that id and shows its current `did`, fetched from its `locas`. The owner changes the logo either by updating that Image or by naming another one in a team **update**; an update without `logo` removes it.
+3. **A reader MUST show the logo only when the Image's `publisher` equals the team's current `owner`**, and SHOULD show nothing when the id is not an Image record or the Image is deleted. Otherwise whoever published the Image could change a team's logo, and a team could take on another's logo by naming its Image. After a **take over** the old logo stops showing until the new owner names an Image they published (it may point at the same `did`).
+4. The parser does not check that the id is an Image, that it exists, or who published it; rule 3 is the reader's.
 
 ### OP_RETURN envelope
 
@@ -280,6 +290,7 @@ Use **FeipOp** values (case as serialized in JSON, typically lowercase where sin
 |---|---|---|
 |1|2026-03-23|Initial spec text aligned with `Feip.TEAM` (`18`/`1`) and `OrganizationParser`.|
 |1|2026-09-06|Optional **`cause`** added to the **rate** op (free text saying why, stored on history, no effect on `tRate` / `tCdd`). Added in place rather than by a version bump: it is a new optional field, so every carve valid before this change is still valid and reads identically, and a parser that does not know `cause` simply drops it. Mirrors [FEIP16 Reputation](FEIP16V1_Reputation.md), where a rating has carried a `cause` from the start.|
+|1|2026-12-04|**update** now replaces the whole editable record: a field left out of the op is removed instead of kept (the reference parser used to keep any field the op omitted, unlike every other FEIP entity with an **update**). Optional **`logo`** added to **create** / **update**: the record id (`imageId`) of a FEIP24 Image, indexed on the entity and history; shown only when the Image's publisher is the current owner. See [Logo](#logo). An index built before this change needs a FEIP reparse.|
 
 ## Related Protocols
 

@@ -84,6 +84,7 @@ public class FieldNames {
     public static final String DID = "did";
     public static final String LOCAS = "locas";
     public static final String COVER = "cover";
+    public static final String LOGO = "logo";
     public static final String ON_DID = "onDid";
     public static final String RESULT = "result";
     public static final String HAT = "hat";

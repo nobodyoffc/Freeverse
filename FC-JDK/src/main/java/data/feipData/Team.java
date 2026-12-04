@@ -15,6 +15,8 @@ public class Team extends FcObject {
 	private String[] accounts;
 	private String consensusId;
 	private String desc;
+	/** Record id of the FEIP24 Image shown as the team logo; readers show it only when the Image's publisher is the current owner. */
+	private String logo;
 	private String[] members;
 	private Long memberNum;
 	private String[] exMembers;
@@ -186,5 +188,13 @@ public class Team extends FcObject {
 
 	public void setHome(Map<String, String> home) {
 		this.home = home;
+	}
+
+	public String getLogo() {
+		return logo;
+	}
+
+	public void setLogo(String logo) {
+		this.logo = logo;
 	}
 }
