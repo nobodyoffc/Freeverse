@@ -1174,7 +1174,10 @@ public class FapiServer implements NodeEventListener {
             // Query valid cashes for the client so they can build a recharge TX
             try {
                 long minPaymentSatoshi = parseMinPaymentSatoshi();
-                if (minPaymentSatoshi > 0) {
+                // The offer comes with a free base.broadcastTx here, which only a server running
+                // the BASE component can serve: a DOCK/DISK/CALL-only server would answer it with
+                // "Component not found: BASE". Without the offer the client pays through its BASE.
+                if (minPaymentSatoshi > 0 && components.containsKey("BASE")) {
                     List<Cash> cashes = queryValidCashesForRecharge(peerId, minPaymentSatoshi);
                     if (cashes != null && !cashes.isEmpty()) {
                         errorResponse.setData(cashes);

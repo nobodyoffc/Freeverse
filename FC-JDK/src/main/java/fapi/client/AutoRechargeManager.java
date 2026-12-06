@@ -381,7 +381,9 @@ public class AutoRechargeManager {
         
         // 3. 获取可用 UTXOs
         double amountFch = FchUtils.satoshiToCoin(paymentSatoshi);
-        List<Cash> cashList = fapiClient.cashValid(myFid, amountFch, null, null, 1, 0);
+        // Chain calls go through BASE, never necessarily the server being paid: see FapiClient#getChainClient.
+        FapiClient chain = fapiClient.getChainClient();
+        List<Cash> cashList = chain.cashValid(myFid, amountFch, null, null, 1, 0);
         if (cashList == null || cashList.isEmpty()) {
             return RechargeResult.failure("No valid UTXOs available. Insufficient balance?");
         }
@@ -413,13 +415,15 @@ public class AutoRechargeManager {
         }
         
         // 6. 广播交易
-        String result = fapiClient.broadcastTx(signedTx);
+        String result = chain.broadcastTx(signedTx);
         
         if (Hex.isHex32(result)) {
             return RechargeResult.success(result, paymentSatoshi, dealer);
         } else {
-            fapiClient.getLastResponse().setMessage(result);
-            fapiClient.getLastResponse().setCode(CodeMessage.Code1020OtherError);
+            if (chain.getLastResponse() != null) {
+                chain.getLastResponse().setMessage(result);
+                chain.getLastResponse().setCode(CodeMessage.Code1020OtherError);
+            }
             return RechargeResult.failure(result);
         }
     }
@@ -493,7 +497,7 @@ public class AutoRechargeManager {
         }
         
         try {
-            Map<String, Service> serviceMap = fapiClient.entityByIds(
+            Map<String, Service> serviceMap = fapiClient.getChainClient().entityByIds(
                     constants.IndicesNames.SERVICE, Service.class, sid);
             
             if (serviceMap != null && serviceMap.containsKey(sid)) {

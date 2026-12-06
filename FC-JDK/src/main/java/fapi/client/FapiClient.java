@@ -60,6 +60,14 @@ public class FapiClient {
     private final String via;  // 消费渠道标识
     private String serverUrl;  // URL of the FAPI server this client is connected to
     
+    /**
+     * Where this client's own chain calls go — the UTXO lookup, the broadcast and the service
+     * record of a recharge. A server that runs only DOCK, DISK or CALL has no BASE component and
+     * answers those with "Component not found: BASE"; the payment reaches the dealer through any
+     * BASE, and the server credits it once it sees the TX on chain. Null: see {@link #getChainClient}.
+     */
+    private volatile FapiClient chainClient;
+
     private FapiResponse lastResponse;
     private Exception lastError;
     private Long lastBalance;
@@ -68,6 +76,24 @@ public class FapiClient {
     private Long lastCharged;
     private final ThreadLocal<Boolean> insideBalanceUpdate = ThreadLocal.withInitial(() -> Boolean.FALSE);
     
+    public void setChainClient(FapiClient chainClient) {
+        this.chainClient = chainClient == this ? null : chainClient;
+    }
+
+    /**
+     * The client for chain calls: the one set with {@link #setChainClient}, else the configured
+     * upstream BASE of {@code settings}, else this client itself.
+     */
+    public FapiClient getChainClient() {
+        FapiClient c = chainClient;
+        if (c != null) return c;
+        if (settings != null) {
+            FapiClient upstream = settings.getUpstreamFapiClient();
+            if (upstream != null) return upstream;
+        }
+        return this;
+    }
+
     public FapiClient(FudpNode fudpNode, String servicePeerId, String serviceSid) {
         this(fudpNode, servicePeerId, serviceSid, 30, null);
     }
