@@ -53,7 +53,7 @@ cd /Users/liuchangyong/Desktop/Freeverse/FC-JDK
 mvn clean package -DskipTests
 
 # 运行 FAPI Server
-java -cp target/FC-SDK.jar fapi.StartFapiServer
+java -cp target/FC-JDK-all.jar fapi.StartFapiServer
 ```
 
 记录服务端的：
@@ -65,7 +65,7 @@ java -cp target/FC-SDK.jar fapi.StartFapiServer
 
 ```bash
 # 在新终端
-java -cp target/FC-SDK.jar fapi.StartFapiClient
+java -cp target/FC-JDK-all.jar fapi.StartFapiClient
 ```
 
 操作：
@@ -79,7 +79,7 @@ java -cp target/FC-SDK.jar fapi.StartFapiClient
 
 ```bash
 # 在同一终端重新运行
-java -cp target/FC-SDK.jar fapi.StartFapiClient
+java -cp target/FC-JDK-all.jar fapi.StartFapiClient
 ```
 
 **预期行为（修复后）：**
@@ -99,7 +99,7 @@ java -cp target/FC-SDK.jar fapi.StartFapiClient
 
 ```bash
 # 再次退出并重新运行
-java -cp target/FC-SDK.jar fapi.StartFapiClient
+java -cp target/FC-JDK-all.jar fapi.StartFapiClient
 ```
 
 **预期行为：**

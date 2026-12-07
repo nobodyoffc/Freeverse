@@ -56,10 +56,10 @@ cd FC-JDK
 mvn clean package -DskipTests
 
 # 终端 1: 启动服务端
-java -cp target/FC-SDK.jar fapi.StartFapiServer
+java -cp target/FC-JDK-all.jar fapi.StartFapiServer
 
 # 终端 2: 启动客户端（多次）
-java -cp target/FC-SDK.jar fapi.StartFapiClient
+java -cp target/FC-JDK-all.jar fapi.StartFapiClient
 ```
 
 ## 预期结果

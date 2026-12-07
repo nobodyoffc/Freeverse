@@ -141,17 +141,17 @@ connectFapiAccount: fast path succeeded for 127.0.0.1:9000
 # 终端 1: 启动服务端
 cd /Users/liuchangyong/Desktop/Freeverse
 mvn clean package -DskipTests
-java -cp FC-JDK/target/FC-SDK.jar fapi.StartFapiServer
+java -cp FC-JDK/target/FC-JDK-all.jar fapi.StartFapiServer
 
 # 终端 2: 测试客户端（多次运行）
-java -cp FC-JDK/target/FC-SDK.jar fapi.StartFapiClient
+java -cp FC-JDK/target/FC-JDK-all.jar fapi.StartFapiClient
 # 测试后退出，再次运行上面的命令，验证重连
 ```
 
 ### 启用调试日志
 如果需要看详细的调试信息，在运行时添加：
 ```bash
-java -Dlogback.configurationFile=logback-debug.xml -cp FC-JDK/target/FC-SDK.jar fapi.StartFapiClient
+java -Dlogback.configurationFile=logback-debug.xml -cp FC-JDK/target/FC-JDK-all.jar fapi.StartFapiClient
 ```
 
 或者修改 `logback.xml`：

@@ -42,7 +42,7 @@ function build_project() {
     
     if mvn clean package -DskipTests; then
         print_success "Build completed successfully"
-        print_info "JAR location: FC-JDK/target/FC-SDK.jar"
+        print_info "JAR location: FC-JDK/target/FC-JDK-all.jar"
     else
         print_error "Build failed"
         exit 1
@@ -54,8 +54,8 @@ function build_project() {
 function start_server() {
     print_header "Starting FAPI Server"
     
-    if [ ! -f "FC-JDK/target/FC-SDK.jar" ]; then
-        print_error "FC-SDK.jar not found. Please build first:"
+    if [ ! -f "FC-JDK/target/FC-JDK-all.jar" ]; then
+        print_error "FC-JDK-all.jar not found. Please build first:"
         echo "  ./test_fapi_reconnect.sh build"
         exit 1
     fi
@@ -64,14 +64,14 @@ function start_server() {
     print_info "Press Ctrl+C to stop"
     echo ""
     
-    java -cp FC-JDK/target/FC-SDK.jar fapi.StartFapiServer
+    java -cp FC-JDK/target/FC-JDK-all.jar fapi.StartFapiServer
 }
 
 function start_client() {
     print_header "Starting FAPI Client"
     
-    if [ ! -f "FC-JDK/target/FC-SDK.jar" ]; then
-        print_error "FC-SDK.jar not found. Please build first:"
+    if [ ! -f "FC-JDK/target/FC-JDK-all.jar" ]; then
+        print_error "FC-JDK-all.jar not found. Please build first:"
         echo "  ./test_fapi_reconnect.sh build"
         exit 1
     fi
@@ -80,14 +80,14 @@ function start_client() {
     print_info "Default connection: 127.0.0.1:9000"
     echo ""
     
-    java -cp FC-JDK/target/FC-SDK.jar fapi.StartFapiClient
+    java -cp FC-JDK/target/FC-JDK-all.jar fapi.StartFapiClient
 }
 
 function start_client_debug() {
     print_header "Starting FAPI Client (DEBUG mode)"
     
-    if [ ! -f "FC-JDK/target/FC-SDK.jar" ]; then
-        print_error "FC-SDK.jar not found. Please build first:"
+    if [ ! -f "FC-JDK/target/FC-JDK-all.jar" ]; then
+        print_error "FC-JDK-all.jar not found. Please build first:"
         echo "  ./test_fapi_reconnect.sh build"
         exit 1
     fi
@@ -98,7 +98,7 @@ function start_client_debug() {
     java -Dorg.slf4j.simpleLogger.log.clients.ClientGroup=DEBUG \
          -Dorg.slf4j.simpleLogger.log.config.Settings=DEBUG \
          -Dorg.slf4j.simpleLogger.log.fapi.client.FapiClient=DEBUG \
-         -cp FC-JDK/target/FC-SDK.jar fapi.StartFapiClient
+         -cp FC-JDK/target/FC-JDK-all.jar fapi.StartFapiClient
 }
 
 function show_config() {

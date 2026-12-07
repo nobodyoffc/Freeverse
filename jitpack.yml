@@ -1,4 +1,4 @@
-# JitPack publishes FC-JDK (the FC-SDK library) at each tag:
+# JitPack publishes FC-JDK (the library; releases also attach it with all dependencies as FC-JDK-all.jar) at each tag:
 #   repositories { maven("https://jitpack.io") }
 #   implementation("com.github.nobodyoffc.Freeverse:FC-JDK:<tag>")
 # Only FC-JDK and its parent pom are built; the apps are released as jars.
