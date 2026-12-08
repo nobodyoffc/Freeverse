@@ -426,6 +426,41 @@ public class PeerConnection {
      *
      * @return number of packets abandoned
      */
+    // Streams whose outbound data was given up on: one of their packets went
+    // unacknowledged through the maximum retransmissions, so the peer can never
+    // complete them. Send loops stop on these, and their other in-flight packets
+    // are dropped. Bounded FIFO (stream IDs are never reused on a connection).
+    private static final int MAX_ABANDONED_SEND_STREAMS = 1024;
+    private final Set<Long> abandonedSendStreams = ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.ConcurrentLinkedDeque<Long> abandonedSendOrder =
+            new java.util.concurrent.ConcurrentLinkedDeque<>();
+
+    /** @return true if this call newly marked the stream (false if it already was). */
+    public boolean markSendAbandoned(long streamId) {
+        if (!abandonedSendStreams.add(streamId)) return false;
+        abandonedSendOrder.addLast(streamId);
+        while (abandonedSendOrder.size() > MAX_ABANDONED_SEND_STREAMS) {
+            Long oldest = abandonedSendOrder.pollFirst();
+            if (oldest != null) abandonedSendStreams.remove(oldest);
+        }
+        return true;
+    }
+
+    public boolean isSendAbandoned(long streamId) {
+        return abandonedSendStreams.contains(streamId);
+    }
+
+    /** @return IDs of the streams that still have sent packets awaiting acknowledgment. */
+    public Set<Long> streamsWithPacketsInFlight() {
+        Set<Long> ids = new HashSet<>();
+        for (SentPacket packet : sentPackets.values()) {
+            for (Frame frame : packet.frames) {
+                if (frame instanceof StreamFrame) ids.add(((StreamFrame) frame).getStreamId());
+            }
+        }
+        return ids;
+    }
+
     public int abandonPacketsForStream(long streamId) {
         List<Long> toRemove = new ArrayList<>();
         for (Map.Entry<Long, SentPacket> entry : sentPackets.entrySet()) {

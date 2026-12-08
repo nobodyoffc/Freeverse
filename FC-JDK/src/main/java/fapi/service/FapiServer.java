@@ -1044,12 +1044,17 @@ public class FapiServer implements NodeEventListener {
                 }
             }
             
+        } catch (fudp.stream.StreamAbandonedException e) {
+            // The link to the requester failed mid-response and FUDP gave up on it.
+            // FUDP has already sent the requester an ERROR for this request; a second
+            // reply would only race it over the same failing link.
+            log.warn("Response to {} abandoned (requestId={}): {}", peerId, requestId, e.getMessage());
         } catch (Exception e) {
             log.error("Error handling request from {}: {}", peerId, e.getMessage(), e);
             sendErrorResponse(peerId, connectionId, requestId, FapiCode.INTERNAL_ERROR, "Internal server error");
         }
     }
-    
+
     /**
      * 路由统一请求到组件
      * @param request FAPI请求

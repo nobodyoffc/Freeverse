@@ -116,6 +116,9 @@ public class NodeConfig {
     // ACK frames now re-advertise received ranges for several seconds, so a
     // 500ms floor is safe and recovers real loss 4x faster.
     private long lossDetectionMinThresholdMs = 500;
+    // A lost packet is retransmitted this many times before it is abandoned; its
+    // stream is then given up (FUDP3 Max Retransmit Count, FUDP2 Stream Retirement).
+    private int maxRetransmitsBeforeAbandon = 60;
 
     // Pacing
     private int pacingBurstOverride = -1;      // -1 = auto-calculate; >0 = override burst size
@@ -669,6 +672,16 @@ public class NodeConfig {
     }
 
     // Loss Detection getters/setters
+
+    /** Retransmissions of a lost packet before it (and its stream) is abandoned. */
+    public int getMaxRetransmitsBeforeAbandon() {
+        return maxRetransmitsBeforeAbandon;
+    }
+
+    public NodeConfig setMaxRetransmitsBeforeAbandon(int maxRetransmitsBeforeAbandon) {
+        this.maxRetransmitsBeforeAbandon = maxRetransmitsBeforeAbandon;
+        return this;
+    }
 
     public long getLossDetectionMinThresholdMs() {
         return lossDetectionMinThresholdMs;

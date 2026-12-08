@@ -54,6 +54,30 @@ public class FudpNode implements Protocol.PacketListener {
     private static final long STALL_SWEEP_INTERVAL_MS = 15_000L;
     /** Minimum time an incoming stream may go without in-order progress before it is dropped. */
     private static final long MIN_STREAM_STALL_MS = 90_000L;
+
+    /**
+     * What an outbound REQUEST or RESPONSE stream carries, kept from just before it is
+     * sent until all its packets are acknowledged, so that if the transport abandons it
+     * (Protocol.PacketListener#onStreamSendAbandoned) the node knows whom to tell.
+     */
+    private record OutKey(long connectionId, long streamId) {}
+
+    private static final class Outgoing {
+        final boolean response;   // true: our RESPONSE to messageId; false: our REQUEST messageId
+        final long messageId;
+        final String peerId;
+        final CompletableFuture<ResponseMessage> future; // requests only
+        volatile boolean sendDone;
+
+        Outgoing(boolean response, long messageId, String peerId, CompletableFuture<ResponseMessage> future) {
+            this.response = response;
+            this.messageId = messageId;
+            this.peerId = peerId;
+            this.future = future;
+        }
+    }
+
+    private final Map<OutKey, Outgoing> outgoing = new ConcurrentHashMap<>();
     private final Map<String, Long> lastPongInfoSent;
     private final List<MeterListener> meterListeners = new CopyOnWriteArrayList<>();
     
@@ -108,6 +132,12 @@ public class FudpNode implements Protocol.PacketListener {
     // Throttling for large-transfer receive logging
     /** Error code returned to a sender whose NOTIFY is too large to deliver as a byte[]. */
     public static final int ERROR_CODE_PAYLOAD_TOO_LARGE = 2002;
+    /**
+     * Sent by a responder that gave up on its RESPONSE: a packet of it went
+     * unacknowledged through the maximum retransmissions, so the requester can
+     * never assemble it. Keyed to the request, so the requester stops waiting now.
+     */
+    public static final int ERROR_CODE_RESPONSE_ABANDONED = 2003;
 
     private static final long RECEIVE_LOG_MIN_BYTES = 1024 * 1024;   // only log transfers > 1MB
     private static final long RECEIVE_LOG_INTERVAL_MS = 5000;        // at most one progress line per 5s per stream
@@ -249,6 +279,7 @@ public class FudpNode implements Protocol.PacketListener {
         // Apply max connections per FID config
         protocol.getConnectionManager().setMaxConnectionsPerFid(config.getMaxConnectionsPerFid());
         protocol.getConnectionManager().setLossDetectionMinThresholdMs(config.getLossDetectionMinThresholdMs());
+        protocol.setMaxRetransmitsBeforeAbandon(config.getMaxRetransmitsBeforeAbandon());
     }
 
     /**
@@ -338,7 +369,8 @@ public class FudpNode implements Protocol.PacketListener {
 
         byte[] encoded = MessageCodec.encode(request);
         long streamId = stream.getStreamId();
-        protocol.sendAndClose(stream, encoded, progress);
+        sendTracked(conn, stream, false, messageId, future,
+                () -> protocol.sendAndClose(stream, encoded, progress));
 
         // Clean up the request stream immediately after sending.
         // The server sends its response on a NEW stream, so this client-initiated
@@ -502,7 +534,7 @@ public class FudpNode implements Protocol.PacketListener {
                 requestId, responseStreamId, conn.getConnectionId());
         ResponseMessage response = new ResponseMessage(requestId, statusCode, data);
         byte[] encoded = MessageCodec.encode(response);
-        protocol.sendAndClose(stream, encoded);
+        sendTracked(conn, stream, true, requestId, null, () -> protocol.sendAndClose(stream, encoded));
         // Clean up the response stream after sending — the receiver creates its own
         // stream object via getOrCreateStream, so this sender-side stream will never
         // receive data and would leak in StreamManager.
@@ -589,7 +621,8 @@ public class FudpNode implements Protocol.PacketListener {
                 new java.io.ByteArrayInputStream(envelopeBytes),
                 dataStream
         );
-        protocol.sendAndCloseFromInputStream(stream, combined, totalOnWire);
+        sendTracked(conn, stream, false, messageId, future,
+                () -> protocol.sendAndCloseFromInputStream(stream, combined, totalOnWire));
 
         emitMeter(MeterRecord.builder()
                 .peerId(peerId)
@@ -694,7 +727,8 @@ public class FudpNode implements Protocol.PacketListener {
                 new java.io.ByteArrayInputStream(envelopeBytes),
                 dataStream
         );
-        protocol.sendAndCloseFromInputStream(stream, combined, totalOnWire);
+        sendTracked(conn, stream, true, requestId, null,
+                () -> protocol.sendAndCloseFromInputStream(stream, combined, totalOnWire));
 
         emitMeter(MeterRecord.builder()
                 .peerId(conn.getPeerId())
@@ -1428,6 +1462,114 @@ public class FudpNode implements Protocol.PacketListener {
         }
     }
 
+    @FunctionalInterface
+    private interface StreamSend {
+        void run() throws IOException;
+    }
+
+    /**
+     * Send a REQUEST or RESPONSE stream, remembering what it carries until all its
+     * packets are acknowledged (see {@link #onStreamSendAbandoned}). If the send itself
+     * fails, a request's waiter is released and the stream is unregistered.
+     */
+    private void sendTracked(PeerConnection conn, Stream stream, boolean response, long messageId,
+                             CompletableFuture<ResponseMessage> future, StreamSend send) throws IOException {
+        OutKey key = new OutKey(conn.getConnectionId(), stream.getStreamId());
+        Outgoing out = new Outgoing(response, messageId, conn.getPeerId(), future);
+        outgoing.put(key, out);
+        try {
+            send.run();
+        } catch (IOException | RuntimeException e) {
+            // The stream never finished: release it (sendAndClose only does so on
+            // success) and, for a request, the waiter nobody will be handed.
+            if (conn.getStreamManager() != null) conn.getStreamManager().removeStream(stream.getStreamId());
+            if (!response) {
+                outgoing.remove(key, out);
+                messageHandler.cancelPendingRequest(messageId);
+            }
+            throw e;
+        } finally {
+            out.sendDone = true;
+        }
+    }
+
+    /**
+     * The transport gave up on one of our outbound streams (a packet of it went
+     * unacknowledged through the maximum retransmissions) and stopped sending it.
+     * For our RESPONSE, tell the requester with an ERROR keyed to its request: it
+     * then stops waiting at once — even if it never received the response's header —
+     * and frees what it buffered. For our REQUEST, fail it here now: the responder
+     * can never assemble it.
+     */
+    @Override
+    public void onStreamSendAbandoned(PeerConnection connection, long streamId) {
+        Outgoing out = outgoing.remove(new OutKey(connection.getConnectionId(), streamId));
+        if (out == null) return; // NOTIFY, PING, ERROR, ... or already handled
+        long connId = connection.getConnectionId();
+        try {
+            scheduler.execute(() -> handleSendAbandoned(connId, streamId, out));
+        } catch (RejectedExecutionException e) {
+            // Node stopping: nothing left to tell.
+        }
+    }
+
+    private void handleSendAbandoned(long connId, long streamId, Outgoing out) {
+        if (out.response) {
+            log.warn("[FudpNode] Gave up sending the response to request {} on stream {} to {}; telling the requester", out.messageId, streamId, out.peerId);
+            sendErrorFor(out.peerId, connId, out.messageId, ERROR_CODE_RESPONSE_ABANDONED,
+                    "Response abandoned: a packet went unacknowledged after repeated retransmissions");
+        } else {
+            log.warn("[FudpNode] Gave up sending request {} on stream {} to {}; failing it", out.messageId, streamId, out.peerId);
+            pendingRequestWatch.remove(out.messageId);
+            messageHandler.cancelPendingRequest(out.messageId);
+            if (out.future != null) {
+                out.future.completeExceptionally(new IOException(
+                        "Request abandoned: a packet went unacknowledged after repeated retransmissions"));
+            }
+        }
+    }
+
+    /** Drop the partly received RESPONSE to request {@code messageId} on this connection, if any. */
+    private void releaseIncomingResponse(long connId, long messageId) {
+        Map<Long, MessageFrameAssembler> connAssemblers = streamAssemblers.get(connId);
+        if (connAssemblers == null) return;
+        for (Map.Entry<Long, MessageFrameAssembler> e : connAssemblers.entrySet()) {
+            MessageFrameAssembler assembler = e.getValue();
+            boolean match;
+            synchronized (assembler) {
+                match = assembler.getHeaderType() == MessageType.RESPONSE.getCode()
+                        && assembler.getHeaderMessageId() == messageId;
+            }
+            if (match) {
+                dropStream(protocol.getConnectionManager().getByConnectionId(connId), connId, e.getKey(),
+                        assembler, "The responder reported an error for request " + messageId);
+            }
+        }
+    }
+
+    /**
+     * Forget outbound streams whose packets have all been acknowledged (or whose
+     * connection is gone). A stream already marked abandoned is left for
+     * {@link #onStreamSendAbandoned}, which removes it itself.
+     */
+    private void sweepFinishedOutgoing() {
+        Map<Long, Set<Long>> inFlightByConn = new HashMap<>();
+        for (Iterator<Map.Entry<OutKey, Outgoing>> it = outgoing.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<OutKey, Outgoing> e = it.next();
+            if (!e.getValue().sendDone) continue;
+            long connId = e.getKey().connectionId();
+            PeerConnection conn = protocol.getConnectionManager().getByConnectionId(connId);
+            if (conn == null) {
+                it.remove();
+                continue;
+            }
+            long streamId = e.getKey().streamId();
+            if (conn.isSendAbandoned(streamId)) continue;
+            Set<Long> inFlight = inFlightByConn.computeIfAbsent(connId, k -> conn.streamsWithPacketsInFlight());
+            if (!inFlight.contains(streamId)) it.remove();
+        }
+    }
+
     /**
      * Drop incoming streams that have made no in-order progress for
      * max(3 × request timeout, 90 s) of time in which their connection was receiving
@@ -1438,6 +1580,11 @@ public class FudpNode implements Protocol.PacketListener {
      * keep waiting while other traffic from the peer keeps it alive.
      */
     private void sweepStalledStreams() {
+        try {
+            sweepFinishedOutgoing();
+        } catch (Exception e) {
+            log.warn("[FudpNode] Outgoing-stream cleanup failed: {}", e.getMessage());
+        }
         try {
             long now = System.currentTimeMillis();
             long stallMs = Math.max(3 * config.getRequestTimeoutMs(), MIN_STREAM_STALL_MS);
@@ -1579,6 +1726,13 @@ public class FudpNode implements Protocol.PacketListener {
                 log.debug("[FudpNode] Routing RESPONSE from {} to messageHandler (messageId={})", peerId, msgId);
             }
             messageHandler.handleIncomingData(peerId, ctx.connectionId(), data);
+
+            // An ERROR for one of our requests (e.g. the responder abandoned its
+            // RESPONSE) means that response will never complete: free whatever part
+            // of it is buffered here now, instead of waiting for the stall sweep.
+            if (type == MessageType.ERROR) {
+                releaseIncomingResponse(ctx.connectionId(), msgId);
+            }
 
         } catch (Exception e) {
             log.warn("[FudpNode] Error processing message from {}: {}", peerId, e.getMessage(), e);
