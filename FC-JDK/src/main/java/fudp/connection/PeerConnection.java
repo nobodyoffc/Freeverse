@@ -451,6 +451,67 @@ public class PeerConnection {
         return abandonedSendStreams.contains(streamId);
     }
 
+    // Incoming streams this node dropped before they were complete (stalled, or
+    // too much to hold). Late data for one of them is answered with STOP_SENDING
+    // so the peer stops sending it. Streams retired because they COMPLETED are
+    // never in here: a stray duplicate of a finished request must not make its
+    // sender give up on it. Bounded FIFO; cleared on a peer restart.
+    private static final int MAX_STOPPED_RECV_STREAMS = 1024;
+    private final java.util.LinkedHashMap<Long, Long> stoppedRecvStreams = new java.util.LinkedHashMap<>();
+    private final Set<Long> stopSendingDue = new java.util.LinkedHashSet<>();
+    private long lastStopSendingMs;
+
+    /**
+     * Record that this node dropped incoming stream {@code streamId} before it was
+     * complete, with the STOP_SENDING error code to send for it.
+     */
+    public synchronized void markRecvStopped(long streamId, long errorCode) {
+        stoppedRecvStreams.remove(streamId);
+        stoppedRecvStreams.put(streamId, errorCode);
+        while (stoppedRecvStreams.size() > MAX_STOPPED_RECV_STREAMS) {
+            Long oldest = stoppedRecvStreams.keySet().iterator().next();
+            stoppedRecvStreams.remove(oldest);
+            stopSendingDue.remove(oldest);
+        }
+    }
+
+    public synchronized boolean isRecvStopped(long streamId) {
+        return stoppedRecvStreams.containsKey(streamId);
+    }
+
+    /** @return the STOP_SENDING error code recorded for the stream, or 0 if none */
+    public synchronized long recvStoppedErrorCode(long streamId) {
+        Long code = stoppedRecvStreams.get(streamId);
+        return code != null ? code : 0;
+    }
+
+    /**
+     * Queue a STOP_SENDING for a stopped stream, and take the queued stream IDs if
+     * none has been sent on this connection within {@code minIntervalMs}. At most
+     * {@code max} IDs are taken; the rest stay queued for the next call.
+     *
+     * @return the stream IDs to send STOP_SENDING for now (possibly empty)
+     */
+    public synchronized List<Long> queueStopSending(long streamId, long now, long minIntervalMs, int max) {
+        if (stoppedRecvStreams.containsKey(streamId)) stopSendingDue.add(streamId);
+        if (stopSendingDue.isEmpty() || now - lastStopSendingMs < minIntervalMs) {
+            return java.util.Collections.emptyList();
+        }
+        List<Long> ids = new java.util.ArrayList<>();
+        for (Iterator<Long> it = stopSendingDue.iterator(); it.hasNext() && ids.size() < max; ) {
+            ids.add(it.next());
+            it.remove();
+        }
+        lastStopSendingMs = now;
+        return ids;
+    }
+
+    private synchronized void clearRecvStopped() {
+        stoppedRecvStreams.clear();
+        stopSendingDue.clear();
+        lastStopSendingMs = 0;
+    }
+
     /** @return IDs of the streams that still have sent packets awaiting acknowledgment. */
     public Set<Long> streamsWithPacketsInFlight() {
         Set<Long> ids = new HashSet<>();
@@ -615,6 +676,7 @@ public class PeerConnection {
         sentPackets.clear();
         abandonedSendStreams.clear();
         abandonedSendOrder.clear();
+        clearRecvStopped();
         streamManager.resetForRestart();
         ackManager.resetForRestart();
         largestAckedTrackedSeq = -1;

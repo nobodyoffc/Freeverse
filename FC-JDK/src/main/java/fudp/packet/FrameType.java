@@ -18,7 +18,11 @@ public enum FrameType {
     STREAM(0x08),
     // Unreliable application datagram (FUDP7): never retransmitted, not
     // ACK-eliciting, not counted in bytes in flight.
-    DATAGRAM(0x10);
+    DATAGRAM(0x10),
+    // The receiver dropped a stream before it was complete; the sender should
+    // stop sending it (FUDP2). Never retransmitted, not ACK-eliciting, and
+    // always sent alone in its packet: an older peer drops the whole packet.
+    STOP_SENDING(0x11);
 
     private final int value;
 

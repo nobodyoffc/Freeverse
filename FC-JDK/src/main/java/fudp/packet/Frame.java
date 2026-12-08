@@ -31,13 +31,15 @@ public abstract class Frame {
      * Whether this frame should be retransmitted on loss
      */
     public boolean shouldRetransmit() {
-        return type != FrameType.ACK && type != FrameType.PADDING && type != FrameType.DATAGRAM;
+        return type != FrameType.ACK && type != FrameType.PADDING && type != FrameType.DATAGRAM
+                && type != FrameType.STOP_SENDING;
     }
 
     /**
      * Whether this frame elicits an ACK
      */
     public boolean isAckEliciting() {
-        return type != FrameType.ACK && type != FrameType.PADDING && type != FrameType.DATAGRAM;
+        return type != FrameType.ACK && type != FrameType.PADDING && type != FrameType.DATAGRAM
+                && type != FrameType.STOP_SENDING;
     }
 }

@@ -1063,7 +1063,7 @@ public class Protocol {
 
         // E1: Skip timestamp for ACK-only packets (saves 8 bytes). DATAGRAM
         // packets carry application data, so they keep it (replay protection).
-        boolean includeTimestamp = packet.isAckEliciting() || packet.hasDatagram();
+        boolean includeTimestamp = packet.isAckEliciting() || packet.hasDatagram() || packet.hasStopSending();
         // E2: Skip epoch once peer has confirmed receipt (saves 8 bytes)
         boolean includeEpoch = !conn.isEpochConfirmed();
 
@@ -1705,6 +1705,11 @@ public class Protocol {
                     // retransmission of it stops.
                     log.debug("[Protocol] Dropping frame for retired stream {} offset={} fin={} peer={}",
                             streamFrame.getStreamId(), streamFrame.getOffset(), streamFrame.isFin(), conn.getPeerId());
+                    // If we dropped the stream unfinished, the sender is still sending
+                    // it: ask it again to stop (rate-limited; the frame is not reliable).
+                    if (conn.isRecvStopped(streamFrame.getStreamId())) {
+                        sendStopSending(conn, streamFrame.getStreamId());
+                    }
                     return;
                 }
                 Stream stream = conn.getStreamManager().getOrCreateStream(streamFrame.getStreamId());
@@ -1721,7 +1726,7 @@ public class Protocol {
                     // carries every other request and service to this peer.
                     log.warn("[Protocol] Dropping stream {} on connection {} from peer {}: {}",
                             streamFrame.getStreamId(), conn.getConnectionId(), conn.getPeerId(), e.getMessage());
-                    conn.getStreamManager().retireStream(streamFrame.getStreamId());
+                    stopReceiving(conn, streamFrame.getStreamId(), StopSendingFrame.ERROR_TOO_LARGE);
                 }
             }
 
@@ -1767,10 +1772,102 @@ public class Protocol {
                 datagramsReceived.incrementAndGet();
             }
 
+            case STOP_SENDING -> onStopSending(conn, (StopSendingFrame) frame);
+
             default -> {
                 // Ignore unknown frames
             }
         }
+    }
+
+    // ===== STOP_SENDING (FUDP2) =====
+
+    /** At most one STOP_SENDING packet per connection per this interval. */
+    static final long STOP_SENDING_MIN_INTERVAL_MS = 1_000;
+    /** STOP_SENDING frames per packet (each is at most 17 bytes). */
+    private static final int MAX_STOP_SENDING_PER_PACKET = 32;
+
+    private final AtomicLong stopSendingSent = new AtomicLong();
+    private final AtomicLong stopSendingReceived = new AtomicLong();
+
+    /**
+     * Drop an incoming stream that cannot complete here (stalled, or too much to
+     * hold): retire it, so its buffers are freed and later frames for it are
+     * dropped, and ask the sender to stop sending it. Only for streams dropped
+     * UNFINISHED — never for one that completed.
+     */
+    public void stopReceiving(PeerConnection conn, long streamId, long errorCode) {
+        if (conn == null) return;
+        conn.getStreamManager().retireStream(streamId);
+        conn.markRecvStopped(streamId, errorCode);
+        sendStopSending(conn, streamId);
+    }
+
+    /**
+     * Send STOP_SENDING for a stream this node dropped unfinished, unless one went to
+     * this connection less than {@link #STOP_SENDING_MIN_INTERVAL_MS} ago (the stream
+     * stays queued; the next late packet for any stopped stream sends it).
+     *
+     * <p>The frames go alone in their own packet, with no ACK: a peer too old to know
+     * the frame type drops the whole packet, and then loses nothing else. The rate
+     * limit also keeps such a peer far from its decrypt-failure threshold (FUDP4 §7),
+     * which counts unreadable packets only when several arrive in a row.
+     */
+    void sendStopSending(PeerConnection conn, long streamId) {
+        if (!running || conn.getState() == ConnectionState.CLOSED || conn.getState() == ConnectionState.CLOSING) {
+            return;
+        }
+        List<Long> ids = conn.queueStopSending(streamId, System.currentTimeMillis(),
+                STOP_SENDING_MIN_INTERVAL_MS, MAX_STOP_SENDING_PER_PACKET);
+        if (ids.isEmpty()) return;
+        List<Frame> frames = new ArrayList<>(ids.size());
+        for (long id : ids) {
+            frames.add(new StopSendingFrame(id, conn.recvStoppedErrorCode(id)));
+        }
+        try {
+            // bufferWaitMs = 0: never block the receive thread; a dropped one is
+            // replaced when the next late packet arrives.
+            if (sendPacket(conn, frames, 0, 0)) {
+                stopSendingSent.addAndGet(frames.size());
+                log.info("[Protocol] Sent STOP_SENDING for stream(s) {} to {} (conn={})",
+                        ids, conn.getPeerId(), conn.getConnectionId());
+            }
+        } catch (IOException | RuntimeException e) {
+            log.warn("[Protocol] STOP_SENDING to {} failed: {}", conn.getPeerId(), e.getMessage());
+        }
+    }
+
+    /**
+     * The peer dropped one of our outbound streams unfinished: stop sending it, as if
+     * we had given up on it ourselves (send loops check isSendAbandoned), and drop its
+     * in-flight packets so they are not retransmitted.
+     */
+    private void onStopSending(PeerConnection conn, StopSendingFrame frame) {
+        stopSendingReceived.incrementAndGet();
+        long streamId = frame.getStreamId();
+        // Only streams we opened carry our data; anything else is stale or bogus.
+        if (!conn.getStreamManager().isLocallyInitiated(streamId)) return;
+        if (!conn.markSendAbandoned(streamId)) return; // already stopped
+        int dropped = conn.abandonPacketsForStream(streamId);
+        log.warn("[Protocol] Peer {} stopped reading stream {} (error {}): stopped sending it, dropped {} in-flight packet(s)",
+                conn.getPeerId(), streamId, frame.getErrorCode(), dropped);
+        for (PacketListener listener : packetListeners) {
+            try {
+                listener.onStreamStopSendingReceived(conn, streamId, frame.getErrorCode());
+            } catch (RuntimeException e) {
+                log.warn("[Protocol] onStreamStopSendingReceived failed for stream {}: {}", streamId, e.getMessage());
+            }
+        }
+    }
+
+    /** STOP_SENDING frames handed to the socket. */
+    public long getStopSendingSent() {
+        return stopSendingSent.get();
+    }
+
+    /** STOP_SENDING frames received. */
+    public long getStopSendingReceived() {
+        return stopSendingReceived.get();
     }
 
     /**
@@ -2031,6 +2128,13 @@ public class Protocol {
          * stopped. Called on the retransmit thread: do not block.
          */
         default void onStreamSendAbandoned(PeerConnection connection, long streamId) {}
+
+        /**
+         * The peer dropped this outbound stream before receiving all of it and asked
+         * us to stop (STOP_SENDING); sending it has stopped. Called on the receive
+         * thread: do not block.
+         */
+        default void onStreamStopSendingReceived(PeerConnection connection, long streamId, long errorCode) {}
     }
 
     /**

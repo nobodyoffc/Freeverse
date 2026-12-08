@@ -186,6 +186,14 @@ public class StreamManager {
     }
 
     /**
+     * @return true if this node opened the stream (its ID has our parity). False
+     *         until the parity is known.
+     */
+    public boolean isLocallyInitiated(long streamId) {
+        return parityInitialized && (streamId & 0x01) == localStreamParity;
+    }
+
+    /**
      * Get all streams
      */
     public Collection<Stream> getAllStreams() {

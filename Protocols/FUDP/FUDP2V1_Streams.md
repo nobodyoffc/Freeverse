@@ -18,6 +18,7 @@
 - [Stream Opening](#stream-opening)
 - [Stream Closing](#stream-closing)
 - [Stream Retirement](#stream-retirement)
+- [STOP_SENDING](#stop_sending)
 
 [Security Considerations](#security-considerations)
 
@@ -259,7 +260,7 @@ For bidirectional streams, each direction is closed independently. The stream tr
 
 For unidirectional streams, a single FIN from the initiator closes the stream entirely.
 
-Abrupt stream termination behavior (RESET-style signaling) is implementation-defined in v1 and is not standardized in this document.
+Abrupt stream termination behavior (RESET-style signaling) is implementation-defined in v1 and is not standardized in this document. The receiver-side counterpart, asking the sender to stop a stream the receiver has dropped, is [STOP_SENDING](#stop_sending).
 
 ### Stream Retirement
 
@@ -271,7 +272,7 @@ To prevent this, receivers MUST retire a remote stream once its message has been
 2. **Drop frames for retired streams.** A received STREAM frame referencing a retired stream ID MUST be dropped without re-creating the stream and without delivering any data.
 3. **Still acknowledge the packet.** Packet-level acknowledgment (FUDP3) is unaffected: the packet carrying the dropped frame is acknowledged normally, so the sender's retransmission of that data stops. Dropping the frame at the stream layer while acknowledging at the packet layer is what terminates a retransmission storm without re-executing its payload.
 4. **Not an error.** Frames for retired streams are an expected consequence of retransmission and reordering. They MUST NOT be treated as STREAM_STATE_ERROR and MUST NOT trigger connection closure.
-5. **Retire on abandonment.** A receiver MAY also retire a remote stream whose message can no longer complete, before completion: when its out-of-order buffer cap is exceeded (see [Flow Control](#flow-control)), or when it has made no in-order progress for a stall period (the Java reference implementation uses max(3 × request timeout, 90 s), checked every 15 s). The stall period SHOULD count only time during which the connection was receiving packets — the gap stays open while the link demonstrably works — so that a receiver that was asleep (mobile power saving) or a peer that was suspended does not discard a transfer that can still resume; the reference implementation counts at most 30 s per check and only if packets arrived since the previous check. Abandonment frees the stream's reassembly buffer and any partially assembled message (including disk-spilled data, FUDP6). Rules 2–3 then apply: later frames are dropped but still acknowledged, so the sender finishes or gives up without a retransmission storm. There is no stream-reset signal in FUDP V1, so when the receiver gives up first the sender is not told and may keep sending the rest of the message; this wastes bandwidth but is otherwise harmless. In the common case the sender gives up first — it abandoned the packet that left the gap — and then stops sending the stream itself (FUDP3 §4.3). If the abandoned stream carried a RESPONSE or ERROR to a request still pending locally, that request SHOULD be failed at once (FUDP6, Request Timeout).
+5. **Retire on abandonment.** A receiver MAY also retire a remote stream whose message can no longer complete, before completion: when its out-of-order buffer cap is exceeded (see [Flow Control](#flow-control)), or when it has made no in-order progress for a stall period (the Java reference implementation uses max(3 × request timeout, 90 s), checked every 15 s). The stall period SHOULD count only time during which the connection was receiving packets — the gap stays open while the link demonstrably works — so that a receiver that was asleep (mobile power saving) or a peer that was suspended does not discard a transfer that can still resume; the reference implementation counts at most 30 s per check and only if packets arrived since the previous check. Abandonment frees the stream's reassembly buffer and any partially assembled message (including disk-spilled data, FUDP6). Rules 2–3 then apply: later frames are dropped but still acknowledged, so the sender finishes or gives up without a retransmission storm. When the receiver gives up first it SHOULD ask the sender to stop with STOP_SENDING (see [STOP_SENDING](#stop_sending)); otherwise the sender keeps sending the rest of the message, and retransmitting it, until it gives up by itself, competing with every other transfer on the same failing link. When the sender gives up first — it abandoned the packet that left the gap — it stops sending the stream itself (FUDP3 §4.3). If the abandoned stream carried a RESPONSE or ERROR to a request still pending locally, that request SHOULD be failed at once (FUDP6, Request Timeout).
 
 The following rules keep retirement sound:
 
@@ -280,6 +281,44 @@ The following rules keep retirement sound:
 - **Permanence.** A remote peer allocates stream IDs monotonically and never reuses an ID within a connection, so retirement is permanent for the life of the connection.
 - **Bounded memory.** The retired-stream set SHOULD be bounded (the Java reference implementation keeps the most recent 4096 retired IDs in FIFO order). Evicting old entries is safe in practice because retransmissions of very old streams are bounded by the Max Retransmit Count (FUDP3).
 - **Peer restart.** On peer restart detection (FUDP1), the retired-stream set MUST be cleared along with the rest of the stream state: the restarted peer's stream IDs begin again at the lowest value, and stale tombstones would wrongly drop its new streams.
+
+### STOP_SENDING
+
+A receiver that retires a remote stream on abandonment (Stream Retirement, rule 5) asks the sender to stop sending it:
+
+```
+STOP_SENDING Frame {
+  Type (varint) = 0x11,
+  Stream ID (varint),
+  Error Code (varint)
+}
+```
+
+|Error Code|Name|Meaning|
+|---|---|---|
+|1|STALLED|The stream made no in-order progress for the stall period.|
+|2|TOO_LARGE|The receiver cannot hold the stream: its out-of-order buffer cap or its message size limit was exceeded.|
+
+Other values are reserved; a sender MUST treat an unknown code like any other.
+
+**Receiver rules.**
+
+- **Only unfinished streams.** STOP_SENDING MUST be sent only for a stream the receiver dropped before it was complete. Streams retired on completion MUST NOT trigger it, although frames for them keep arriving: on a lossy path the sender retransmits packets whose acknowledgment was lost. Answering those duplicates would make the sender fail a request that arrived in full. The receiver therefore keeps its own bounded set of stream IDs it stopped (the reference implementation keeps the most recent 1024, FIFO), separate from the retired-stream set. The decision belongs to the component that decides to drop the stream. Cleanup paths that may meet a stream which has just completed, for example a frame handled concurrently with completion, MUST NOT add to the set.
+- **When.** Once when the stream is dropped, and again whenever a STREAM frame for a stopped stream arrives later: the sender is evidently still sending it.
+- **Rate.** At most one packet carrying STOP_SENDING per connection per second. Streams that become due within that second wait for the next opportunity; one packet MAY carry several STOP_SENDING frames (the reference implementation sends up to 32).
+- **Unreliable.** STOP_SENDING is not ack-eliciting and is never retransmitted (FUDP3 §2.1). A lost one is replaced when the next frame of the stopped stream arrives. If no more arrive, the sender has stopped anyway.
+- **Alone in its packet.** A packet carrying STOP_SENDING MUST NOT carry any other frame type, ACK included, and MUST carry a timestamp (FUDP1, as for DATAGRAM: the packet is not ack-eliciting but needs replay protection).
+- **Peer restart.** The stopped set MUST be cleared on peer restart detection (FUDP1), together with the retired-stream set: the restarted peer's stream IDs begin again.
+
+**Older peers.** STOP_SENDING is an exception to FUDP1's rule that a new frame type MUST NOT be sent before the peer is known to support it. A peer that does not know type 0x11 drops the whole packet (FUDP1, Versioning). Because STOP_SENDING travels alone, that peer loses nothing else, and it keeps sending the stream exactly as it would without this frame. The frame is sent only in answer to the peer's own unwanted data, at most once a second. Java nodes from before 2026-09-23 counted such an unreadable packet as a decrypt failure. Their limiter (FUDP4 §7) acts only after 5 in a row, which the rate limit, and the acknowledgments sent between STOP_SENDING packets, keep far away.
+
+**Sender rules.** On receiving STOP_SENDING:
+
+- If the Stream ID is not one the sender opened (its parity bit is not the sender's, see [Parity Assignment](#parity-assignment-bit-0)), ignore the frame. Ignore it too for a stream already finished, abandoned or forgotten.
+- Otherwise treat the stream as abandoned (FUDP3 §4.3): stop sending new data on it (a send loop in progress ends with an error), and drop its unacknowledged packets instead of retransmitting them.
+- If the stream carried a RESPONSE, do NOT send ERROR 2003 (FUDP6): the requester has already given up. If it carried the sender's own REQUEST, fail that request locally at once: the responder will never answer it (FUDP6, Request Timeout).
+
+STOP_SENDING is never a reason to close the connection, and receiving it for an unknown stream is not an error.
 
 ### Error Handling
 
@@ -315,6 +354,7 @@ Upon detecting a stream state error, an implementation SHOULD close the connecti
 |1 (rev)|2026-07-14|Added mandatory [Parity Assignment (bit 0)](#stream-id-encoding): each endpoint's local stream ID allocator MUST use a parity derived deterministically from identity comparison, not connection role. Discovered via a field failure where a NAT rebind (FUDP1, Path Migration) restarted one side's allocator, colliding with IDs the peer had already retired and silently swallowing responses.|
 |1 (rev)|2026-07-17|Clarified in Data Reassembly that the message-assembly layer above stream reassembly SHOULD bound its in-memory footprint independently of the maximum message size (spilling large messages to backing storage), cross-referencing FUDP6 §Receive-Side Memory Management. Delivery ordering/gap-free contract unchanged.|
 |1 (rev)|2026-12-08|Added the out-of-order buffer cap (receiver resource limit, reference 64 MB) and Retire on abandonment: a stream over the cap, or with no in-order progress for a stall period counted only while the connection receives packets, is retired, its buffers freed, and its pending request failed — the connection is kept (previously the cap closed the whole connection and stalled streams were held until it closed). Wire format unchanged. Discovered via an out-of-memory crash on a mobile receiver downloading a large file over a very lossy network: the sender abandoned a lost packet, and the rest of the file piled up in the out-of-order buffer of a stream that was never released, once per retry.|
+|1 (rev)|2026-12-08|Added [STOP_SENDING](#stop_sending) (frame type `0x11`): a receiver that drops a stream unfinished — stalled, or too large to hold — asks the sender to stop, again on each later frame for it, at most one packet per connection per second. It is never sent for a stream that completed, travels alone in a packet, is not ack-eliciting and is never retransmitted. The sender treats the stream as abandoned (FUDP3 §4.3) without sending ERROR 2003, and fails its own request if the stream carried one. Exempt from FUDP1's capability rule because an older peer loses only that packet. Previously the sender kept sending, and retransmitting, a dropped stream for minutes, competing with the user's retry on the same weak link.|
 
 ## Related Protocols
 

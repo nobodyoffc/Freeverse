@@ -319,6 +319,7 @@ Frames are the fundamental unit of data within an encrypted payload. After any o
 | 0x05 | MAX_STREAMS | Update maximum number of concurrent streams |
 | 0x08-0x0F | STREAM | Application data with flags encoded in type (LEN is mandatory in v1 wire behavior) |
 | 0x10 | DATAGRAM | Unreliable application data: never retransmitted, not ack-eliciting. Defined in [FUDP7](FUDP7V1_Datagram.md). MUST NOT be sent until the peer is known to support it (see [Versioning](#versioning)). |
+| 0x11 | STOP_SENDING | The receiver dropped a stream unfinished; the sender should stop sending it. Never retransmitted, not ack-eliciting, always alone in its packet. Defined in [FUDP2](FUDP2V1_Streams.md#stop_sending). |
 
 The values `0x06` and `0x07` belonged to the removed SYMKEY_PROPOSAL and SYMKEY_ACK frames and MUST NOT be reused.
 
@@ -467,6 +468,24 @@ MAX_STREAMS Frame {
 |---|---|---|
 | Type | varint | `0x05` |
 | Maximum Streams | varint | The new maximum number of concurrent streams the peer may open |
+
+### STOP_SENDING Frame (0x11)
+
+```
+STOP_SENDING Frame {
+  Type (varint) = 0x11,
+  Stream ID (varint),
+  Error Code (varint)
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| Type | varint | `0x11` |
+| Stream ID | varint | A stream opened by the frame's recipient, which the frame's sender dropped before it was complete |
+| Error Code | varint | Why it was dropped: 1 = STALLED, 2 = TOO_LARGE (FUDP2) |
+
+When to send it, and what the recipient does, are defined in FUDP2 ([STOP_SENDING](FUDP2V1_Streams.md#stop_sending)). A packet carrying it MUST carry no other frame type and MUST carry a timestamp.
 
 ### STREAM Frame (0x08-0x0F)
 
@@ -728,7 +747,7 @@ This document defines FUDP Core Transport version 1. Future versions MAY introdu
 
 The Version field in the packet header identifies the wire format. The Java reference implementation accepts version `1` on encrypted DATA and ACK packets and silently drops encrypted packets with unsupported versions. CONTROL packets are plaintext and version-agnostic in v1.
 
-New frame types MAY be introduced without incrementing the version number, but they are **not** transparently backward-compatible. A frame carries no length that a receiver could use to skip a type it does not know, so a receiver that meets an unknown frame type cannot parse the rest of the packet: it MUST drop the whole packet, including any known frames in it. A sender MUST therefore not send a new frame type on a connection until it knows the peer supports it — learned from the application or a negotiation, never assumed.
+New frame types MAY be introduced without incrementing the version number, but they are **not** transparently backward-compatible. A frame carries no length that a receiver could use to skip a type it does not know, so a receiver that meets an unknown frame type cannot parse the rest of the packet: it MUST drop the whole packet, including any known frames in it. A sender MUST therefore not send a new frame type on a connection until it knows the peer supports it — learned from the application or a negotiation, never assumed. The one exception is STOP_SENDING (`0x11`, FUDP2): it is sent alone in its packet, only in answer to the peer's own unwanted stream data, at most once a second per connection, so a peer that cannot read it loses nothing but that packet.
 
 A packet dropped this way decrypted and authenticated correctly; only its frames could not be read. Receivers MUST NOT count it as a decrypt failure. Decrypt failures feed the per-source limiter (FUDP4 §7), and the Java reference used to count parse failures there: five such packets in a row — an older peer receiving a 25 packet/s DATAGRAM flow reaches that in a fifth of a second — dropped every packet from that address, reliable traffic included, for a second at a time. Nodes already deployed with that behaviour are one more reason the capability rule above is a MUST. The lost packet's reliable frames are recovered by ordinary retransmission; nothing else is lost.
 
@@ -736,6 +755,7 @@ A packet dropped this way decrypted and authenticated correctly; only its frames
 |---|---|---|
 |1|2026-03-28|Initial specification.|
 |1 (rev)|2026-10-05|[Packet Size Budget](#packet-size-budget): Max Packet Size MUST NOT exceed 1,350 bytes for internet peers, and receivers MUST accept datagrams up to 65,507 bytes whatever their own setting. FAPI servers, FreeIM and the Android app had set 8000 bytes, which the spec allowed. On the HK↔SG path, which drops IP fragments, every FAPI reply larger than one packet was retransmitted 60 times, abandoned, and timed out at the client with 408, while small replies kept working. Fixed by returning to the 1,350-byte default.|
+|1 (rev)|2026-12-08|Added STOP_SENDING (`0x11`, FUDP2) to the frame types, with its own section, and as the one exception to the [Versioning](#versioning) capability rule: it travels alone, answers only the peer's own unwanted data, and is rate-limited, so an older peer loses only that packet.|
 |1 (rev)|2026-09-22|[Packet Size Budget](#packet-size-budget): Max Packet Size is a hard limit. Crypto overhead corrected from ~52 to 68 bytes. STREAM chunks are budgeted for the worst-case header, and a piggybacked ACK must fit or be sent alone. Previously, traffic in both directions produced packets up to 264 bytes over the limit.|
 |1 (rev)|2026-09-22|Added DATAGRAM (`0x10`, FUDP7) to the Frame Type Summary and reserved `0x06`/`0x07`. A packet with a DATAGRAM frame MUST carry a timestamp. [Versioning](#versioning): corrected the claim that new frame types are backward-compatible — an unknown type loses the whole packet, so new types need known peer support first — and required that such a parse failure not be counted as a decrypt failure.|
 |1 (rev)|2026-07-14|Added [Path Migration](#path-migration): Connection ID (not source address) MUST be the primary key for resolving inbound packets to a connection, and an address change on an already-known Connection ID MUST migrate the existing connection rather than create a phantom new one. Discovered via a field failure where a NAT rebind mid-upload caused colliding stream IDs between a phantom connection and the real one, silently swallowing responses via stream-retirement tombstones.

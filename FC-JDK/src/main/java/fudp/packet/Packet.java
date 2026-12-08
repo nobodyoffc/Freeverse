@@ -146,6 +146,7 @@ public class Packet {
                 case MAX_STREAM_DATA -> MaxStreamDataFrame.parse(buffer);
                 case MAX_STREAMS -> MaxStreamsFrame.parse(buffer);
                 case DATAGRAM -> DatagramFrame.parse(buffer);
+                case STOP_SENDING -> StopSendingFrame.parse(buffer);
             };
 
             if (frame != null) {
@@ -195,6 +196,15 @@ public class Packet {
     /**
      * Check if the packet carries at least one DATAGRAM frame
      */
+    public boolean hasStopSending() {
+        for (Frame frame : frames) {
+            if (frame.getType() == FrameType.STOP_SENDING) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public boolean hasDatagram() {
         for (Frame frame : frames) {
             if (frame.getType() == FrameType.DATAGRAM) {
