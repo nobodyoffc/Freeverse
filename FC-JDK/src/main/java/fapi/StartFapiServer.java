@@ -5,6 +5,7 @@ import data.feipData.ServiceType;
 import fapi.components.DiskComponent;
 import fapi.components.DockComponent;
 import fapi.components.disk.DiskSyncManager;
+import fapi.components.disk.FapiDiskHandler;
 import fapi.components.disk.DiskSyncSource;
 import fapi.components.disk.DiskSyncState;
 import fapi.menu.BalanceIncomeMenu;
@@ -16,6 +17,7 @@ import fudp.node.FudpNode;
 import fudp.security.DDoSConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ui.Inputer;
 import ui.Menu;
 import utils.Hex;
 
@@ -358,6 +360,7 @@ public class StartFapiServer {
             menu.add("View sync status", () -> showSyncStatus(disk, syncManager));
             menu.add("Trigger sync now", () -> triggerSyncNow(syncManager));
             menu.add("View disk usage", () -> showDiskUsage(disk));
+            menu.add("Record unrecorded files", () -> recordUnrecordedFiles(disk));
         }
         menu.add("Manage DISK servers", StartFapiServer::manageDiskServers);
         menu.add("View sync parameters", StartFapiServer::showSyncParams);
@@ -418,6 +421,31 @@ public class StartFapiServer {
             System.out.println("Sync triggered in background. Check 'View sync status' for progress.");
         } else {
             System.out.println("Sync manager is not running.");
+        }
+        Menu.anyKeyToContinue(br);
+    }
+
+    /**
+     * Scan the DISK folder for files stored at their DID path without metadata (put there by
+     * hand or hard-linked from a download folder) and record them as permanent, so they are
+     * listed and other servers sync them. Each is hashed first; a dry run comes first.
+     */
+    private static void recordUnrecordedFiles(DiskComponent disk) {
+        try {
+            System.out.println("\nScanning " + disk.getDiskHandler().getStorageRoot()
+                    + " for files without metadata (each one is hashed)...");
+            FapiDiskHandler.ScanResult dry = disk.getDiskHandler().recordUnrecordedFiles(true, System.out::println);
+            System.out.println(dry);
+            if (dry.added() == 0) {
+                System.out.println("Nothing to record.");
+            } else if (Inputer.askIfYes(br, "Record these " + dry.added() + " files as permanent?")) {
+                FapiDiskHandler.ScanResult done = disk.getDiskHandler().recordUnrecordedFiles(false, null);
+                System.out.println(done);
+                System.out.println("Servers syncing from this one will fetch them in their next cycle.");
+            }
+        } catch (Exception e) {
+            System.out.println("Scan failed: " + e.getMessage());
+            log.error("Unrecorded-file scan failed", e);
         }
         Menu.anyKeyToContinue(br);
     }

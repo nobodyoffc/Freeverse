@@ -93,7 +93,26 @@ public final class DiskStore {
         }
 
         metaStore = openMetaStore(settings);
-        return new FapiDiskHandler(getStorageRoot(settings), metaStore);
+        FapiDiskHandler h = new FapiDiskHandler(getStorageRoot(settings), metaStore);
+        recordUnrecordedFilesInBackground(h);
+        return h;
+    }
+
+    /**
+     * APIP has no console, so the scan for files stored without metadata (put into the DISK
+     * folder by hand or hard-linked from a download folder) runs once each time the store
+     * opens. Files already recorded are not hashed, so later runs are quick.
+     */
+    private static void recordUnrecordedFilesInBackground(FapiDiskHandler h) {
+        Thread t = new Thread(() -> {
+            try {
+                System.out.println("DISK: unrecorded-file scan: " + h.recordUnrecordedFiles(false, null));
+            } catch (Exception e) {
+                System.out.println("DISK: unrecorded-file scan stopped: " + e.getMessage());
+            }
+        }, "disk-unrecorded-scan");
+        t.setDaemon(true);
+        t.start();
     }
 
     /**

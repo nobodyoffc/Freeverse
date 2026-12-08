@@ -87,8 +87,14 @@ public class FapiDiskHandler {
             if (existing != null) {
                 return extendExpire(existing, permanent, dataLifeDays);
             }
+            // A file with no metadata (placed or linked by hand): keep it when it holds
+            // these bytes, so a hard link to it survives, and only record its metadata.
+            if (java.util.Arrays.equals(Files.readAllBytes(filePath), data)) {
+                return recordNew(did, permanent, dataLifeDays, data.length);
+            }
+            log.warn("Stored bytes at {} differ from their DID; rewriting", did);
         }
-        
+
         // Create parent directories
         Files.createDirectories(filePath.getParent());
         
@@ -271,18 +277,19 @@ public class FapiDiskHandler {
 
         // Check if file already exists — skip re-write, just extend expire
         if (Files.exists(filePath)) {
-            Files.deleteIfExists(tempFile);
             log.debug("File already exists (streaming): did={}", did);
             DiskItem existing = getMetadata(did);
             if (existing != null) {
+                Files.deleteIfExists(tempFile);
                 return extendExpire(existing, permanent, dataLifeDays);
             }
-            // No metadata kept for it: construct from known values
-            long now = System.currentTimeMillis();
-            Long expire = permanent ? null : now + DateUtils.dayToLong(dataLifeDays);
-            DiskItem fallback = new DiskItem(did, now, expire, actualSize);
-            indexMetadata(fallback);
-            return fallback;
+            // A file with no metadata (placed or linked by hand): keep it when it holds
+            // these bytes, so a hard link to it survives, and only record its metadata.
+            if (Files.mismatch(tempFile, filePath) == -1) {
+                Files.deleteIfExists(tempFile);
+                return recordNew(did, permanent, dataLifeDays, actualSize);
+            }
+            log.warn("Stored bytes at {} differ from their DID; replacing them (streaming)", did);
         }
 
         // Create parent directories and atomically move
@@ -391,8 +398,90 @@ public class FapiDiskHandler {
         return existing;
     }
     
+    // ==================== Unrecorded files ====================
+
+    /** What {@link #recordUnrecordedFiles} found in the storage folder. */
+    public record ScanResult(int files, int alreadyRecorded, int added, long addedBytes,
+                             int mismatched, int skipped) {
+        @Override
+        public String toString() {
+            return files + " files: " + alreadyRecorded + " already recorded, " + added + " added ("
+                    + addedBytes + " bytes), " + mismatched + " whose bytes differ from their DID, "
+                    + skipped + " not at a DID path";
+        }
+    }
+
+    /**
+     * Record metadata for every file stored at its DID path without any, such as files put
+     * into the DISK folder by hand or hard-linked there from a download folder. Without
+     * metadata a file can be fetched by DID but is missing from {@code disk.list}, so DISK
+     * sync never copies it to other servers.
+     * <p>
+     * Each such file is hashed first and recorded only if its bytes hash to its name. It is
+     * recorded as permanent with {@code since} = now, so servers that sync from this one
+     * (paging by since) pick it up next. Files that already have metadata are not hashed.
+     *
+     * @param dryRun   only count what would be added
+     * @param progress receives one line per added or rejected file; may be null
+     */
+    public ScanResult recordUnrecordedFiles(boolean dryRun, java.util.function.Consumer<String> progress)
+            throws IOException {
+        if (metaStore == null) throw new IllegalStateException("This DISK keeps no metadata");
+        Path tempDir = storageRoot.resolve("temp");
+        int files = 0, alreadyRecorded = 0, added = 0, mismatched = 0, skipped = 0;
+        long addedBytes = 0;
+        java.util.List<Path> paths;
+        try (java.util.stream.Stream<Path> walk = Files.walk(storageRoot)) {
+            paths = walk.filter(p -> !p.startsWith(tempDir) && Files.isRegularFile(p)).toList();
+        }
+        for (Path file : paths) {
+            files++;
+            String name = file.getFileName().toString();
+            if (!isValidDid(name) || !buildPath(name).equals(file)) {
+                skipped++;
+                continue;
+            }
+            String did = name.toLowerCase();
+            if (metaStore.get(did) != null) {
+                alreadyRecorded++;
+                continue;
+            }
+            String actual;
+            try {
+                actual = Hash.sha256x2(file.toFile());
+            } catch (IOException e) {
+                log.warn("Cannot read {}: {}", file, e.getMessage());
+                skipped++;
+                continue;
+            }
+            if (!did.equalsIgnoreCase(actual)) {
+                mismatched++;
+                log.warn("Unrecorded file {} hashes to {}; left unrecorded", did, actual);
+                if (progress != null) progress.accept("MISMATCH " + did + " hashes to " + actual);
+                continue;
+            }
+            long size = Files.size(file);
+            if (!dryRun) recordNew(did, true, 0, size);
+            added++;
+            addedBytes += size;
+            if (progress != null) progress.accept((dryRun ? "would add " : "added ") + did + " (" + size + " bytes)");
+        }
+        ScanResult result = new ScanResult(files, alreadyRecorded, added, addedBytes, mismatched, skipped);
+        log.info("Unrecorded-file scan{} of {}: {}", dryRun ? " (dry run)" : "", storageRoot, result);
+        return result;
+    }
+
     // ==================== Internal Helpers ====================
-    
+
+    /** Record metadata for a file that is already at its DID path. */
+    private DiskItem recordNew(String did, boolean permanent, long dataLifeDays, long size) {
+        long now = System.currentTimeMillis();
+        Long expire = permanent ? null : now + DateUtils.dayToLong(dataLifeDays);
+        DiskItem item = new DiskItem(did, now, expire, size);
+        indexMetadata(item);
+        return item;
+    }
+
     /**
      * Compute DID from content: SHA256x2(data) as hex string.
      */
