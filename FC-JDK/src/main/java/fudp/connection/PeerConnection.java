@@ -429,7 +429,8 @@ public class PeerConnection {
     // Streams whose outbound data was given up on: one of their packets went
     // unacknowledged through the maximum retransmissions, so the peer can never
     // complete them. Send loops stop on these, and their other in-flight packets
-    // are dropped. Bounded FIFO (stream IDs are never reused on a connection).
+    // are dropped. Bounded FIFO. Cleared on a peer restart: stream numbering
+    // starts over then, and the new session's streams must not inherit the marks.
     private static final int MAX_ABANDONED_SEND_STREAMS = 1024;
     private final Set<Long> abandonedSendStreams = ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.ConcurrentLinkedDeque<Long> abandonedSendOrder =
@@ -612,6 +613,8 @@ public class PeerConnection {
      */
     public void resetForPeerRestart() {
         sentPackets.clear();
+        abandonedSendStreams.clear();
+        abandonedSendOrder.clear();
         streamManager.resetForRestart();
         ackManager.resetForRestart();
         largestAckedTrackedSeq = -1;

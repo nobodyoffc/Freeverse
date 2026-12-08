@@ -6,6 +6,7 @@ import fudp.node.FudpNode;
 import fudp.node.MessageFrameAssembler;
 import fudp.node.NodeConfig;
 import fudp.node.NodeEventListener;
+import fudp.util.ByteUtils;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -50,6 +51,8 @@ public class SendAbandonTest {
         volatile boolean armed = true;
         final AtomicInteger bigSeen = new AtomicInteger();
         final AtomicInteger bigDropped = new AtomicInteger();
+        /** Drop this many more full-size packets in the dropping direction, even when disarmed. */
+        final AtomicInteger dropNextBig = new AtomicInteger();
         private volatile boolean running = true;
 
         BlackholeProxy(int listenPort, int serverPort, boolean dropToClient, int passFirst) throws Exception {
@@ -85,7 +88,7 @@ public class SendAbandonTest {
                     }
                     if (fromServer == dropToClient && p.getLength() > BIG) {
                         int n = bigSeen.incrementAndGet();
-                        if (armed && n > passFirst) {
+                        if ((armed && n > passFirst) || dropNextBig.getAndUpdate(k -> Math.max(0, k - 1)) > 0) {
                             bigDropped.incrementAndGet();
                             continue;
                         }
@@ -242,6 +245,80 @@ public class SendAbandonTest {
         } finally {
             proxy.stop();
             client.node().stop();
+            server.node().stop();
+        }
+    }
+
+    /**
+     * Field failure 2026-12-08: the server remembered the streams it had abandoned for
+     * a phone, and kept that memory when the phone restarted and reconnected from the
+     * same address. Stream numbering starts over on a peer restart, so the new
+     * session's first replies reused the marked IDs and were silently dropped: the
+     * first request after every app restart timed out.
+     */
+    @Test
+    public void abandonedStreamsDoNotCarryOverToARestartedPeer() throws Exception {
+        int serverPort = 19747, clientPort = 19748, proxyPort = 19749;
+        NodeBundle server = createNode(serverPort, giveUpFast());
+        byte[] clientKey = ByteUtils.randomBytes(32);
+        NodeBundle first = createNode(clientPort, new NodeConfig(), clientKey);
+        BlackholeProxy proxy = new BlackholeProxy(proxyPort, serverPort, true, 20);
+        NodeEventListener small = respondingListener(server.node(), null);
+        server.node().setEventListener(new NodeEventListener() {
+            @Override
+            public void onRequestReceived(String peerId, long connectionId, long requestId,
+                                          String serviceName, byte[] data) {
+                if (!"big".equals(serviceName) && !"mid".equals(serviceName)) {
+                    small.onRequestReceived(peerId, connectionId, requestId, serviceName, data);
+                    return;
+                }
+                int size = "big".equals(serviceName) ? PAYLOAD : 3000; // "mid": two full packets
+                new Thread(() -> {
+                    try {
+                        server.node().respond(peerId, connectionId, requestId,
+                                ResponseMessage.STATUS_SUCCESS, new byte[size]);
+                    } catch (Throwable ignored) {
+                        // abandoned: expected
+                    }
+                }, "big-responder").start();
+            }
+        });
+        NodeBundle second = null;
+        try {
+            server.node().start();
+            first.node().start();
+            proxy.start();
+            introduce(first, server, proxyPort);
+
+            // The server gives up on its reply to the client's first request.
+            CompletableFuture<ResponseMessage> big = first.node().request(server.fid(), "big", new byte[8]);
+            assertThrows(ExecutionException.class, () -> big.get(25, TimeUnit.SECONDS));
+
+            // The client restarts: same key, same address, fresh state.
+            first.node().stop();
+            proxy.armed = false;
+            second = createNode(clientPort, new NodeConfig(), clientKey);
+            second.node().start();
+            introduce(second, server, proxyPort);
+
+            // Its first reply reuses the abandoned stream's ID. Lose one packet of it: the
+            // resend must still go out (a stale mark made the server drop it for good).
+            proxy.dropNextBig.set(1);
+            ResponseMessage mid = second.node().request(server.fid(), "mid", new byte[8])
+                    .get(15, TimeUnit.SECONDS);
+            assertTrue(mid.isSuccess());
+            assertEquals(3000, mid.getData().length);
+            assertEquals(0, proxy.dropNextBig.get(), "sanity: a packet of the reply was lost");
+            for (int i = 0; i < 6; i++) {
+                ResponseMessage r = second.node().request(server.fid(), "hello", new byte[8])
+                        .get(5, TimeUnit.SECONDS);
+                assertTrue(r.isSuccess(), "request " + i + " after the restart");
+                Thread.sleep(100);
+            }
+        } finally {
+            proxy.stop();
+            if (second != null) second.node().stop();
+            first.node().stop();
             server.node().stop();
         }
     }
