@@ -67,6 +67,26 @@ public class MessageFrameAssembler {
     private long firstDataMs;
     private long lastProgressLogMs;
 
+    // Stall tracking, also under the owner's per-assembler lock. lastInOrderMs is
+    // when the stream last delivered new in-order bytes (or when this assembler was
+    // created): a stream stuck behind a lost packet makes no in-order progress while
+    // its out-of-order data piles up, and FudpNode drops it once this goes stale.
+    private long lastInOrderMs = System.currentTimeMillis();
+    // Stall time counted only while the connection was receiving packets, so a
+    // phone in Doze or a suspended peer (no packets at all) is not mistaken for a
+    // stream stuck behind a lost packet, and can resume after waking.
+    private long stalledAliveMs;
+    private long lastSweepMs;
+    private long lastSeenPacketsIn = -1;
+    // Set once FudpNode has dropped this stream; a dropped assembler accepts no data.
+    private boolean dropped;
+    // Type code and messageId of the in-progress message, from its fixed header
+    // (headerType is -1 until its first FIXED_HEADER_SIZE bytes are in; messageIds
+    // span all 64 bits, so test headerType, never the id): lets a dropped response
+    // stream fail the request it answers.
+    private int headerType = -1;
+    private long headerMessageId = -1;
+
     public MessageFrameAssembler() {
         this(DEFAULT_MAX_BUFFER_SIZE, DEFAULT_SPILL_THRESHOLD, null);
     }
@@ -129,10 +149,22 @@ public class MessageFrameAssembler {
         ensureCapacity(size + data.length);
         System.arraycopy(data, 0, buf, size, data.length);
         size += data.length;
+        captureHeader();
 
         // As soon as the header reveals a large message, switch to spill mode so the
         // bulk of it never accumulates in RAM.
         maybeStartSpilling();
+    }
+
+    /** Record the in-progress message's type and messageId once its fixed header is in. */
+    private void captureHeader() {
+        if (headerType >= 0 || size < FIXED_HEADER_SIZE) return;
+        headerType = buf[0] & 0xFF;
+        long id = 0;
+        for (int i = 1; i <= 8; i++) {
+            id = (id << 8) | (buf[i] & 0xFFL);
+        }
+        headerMessageId = id;
     }
 
     private void ensureCapacity(int needed) {
@@ -230,6 +262,7 @@ public class MessageFrameAssembler {
             spillOut = null;
             spilledBytes = 0;
             expectedTotal = -1;
+            clearHeader();
             return AssembledMessage.ofFile(completed, total);
         }
 
@@ -248,6 +281,8 @@ public class MessageFrameAssembler {
         }
         size = remainder;
         expectedTotal = -1;
+        clearHeader();
+        captureHeader(); // a following message may already be buffered
         shrinkIfIdle();
         return AssembledMessage.ofBytes(message);
     }
@@ -286,6 +321,7 @@ public class MessageFrameAssembler {
     public void reset() {
         size = 0;
         expectedTotal = -1;
+        clearHeader();
         if (buf.length > 1024 * 1024) {
             buf = new byte[INITIAL_CAPACITY];
         }
@@ -299,6 +335,58 @@ public class MessageFrameAssembler {
             spillFile = null;
         }
         spilledBytes = 0;
+    }
+
+    private void clearHeader() {
+        headerType = -1;
+        headerMessageId = -1;
+    }
+
+    /** @return type code of the in-progress message, or -1 if its header is not in yet. */
+    public int getHeaderType() {
+        return headerType;
+    }
+
+    /** @return messageId of the in-progress message; meaningful only if {@link #getHeaderType()} >= 0. */
+    public long getHeaderMessageId() {
+        return headerMessageId;
+    }
+
+    public long getLastInOrderMs() {
+        return lastInOrderMs;
+    }
+
+    public void setLastInOrderMs(long lastInOrderMs) {
+        this.lastInOrderMs = lastInOrderMs;
+        this.stalledAliveMs = 0;
+    }
+
+    /**
+     * Called by the periodic stall sweep. Adds the time since the later of the last
+     * sweep and the last in-order data — capped at {@code maxStepMs}, so a long sleep
+     * between sweeps counts as one step — but only if the connection received packets
+     * since the previous sweep ({@code packetsIn} changed; pass -1 if unknown).
+     *
+     * @return the accumulated stall time while the link was alive
+     */
+    public long accrueStall(long now, long packetsIn, long maxStepMs) {
+        long start = Math.max(lastSweepMs, lastInOrderMs);
+        if (packetsIn < 0 || packetsIn != lastSeenPacketsIn) {
+            stalledAliveMs += Math.min(Math.max(0, now - start), maxStepMs);
+        }
+        lastSweepMs = now;
+        lastSeenPacketsIn = packetsIn;
+        return stalledAliveMs;
+    }
+
+    public boolean isDropped() {
+        return dropped;
+    }
+
+    /** Discard everything (deleting a spill file) and refuse further data. */
+    public void markDropped() {
+        dropped = true;
+        reset();
     }
 
     public long getFirstDataMs() {

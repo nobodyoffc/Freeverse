@@ -39,6 +39,14 @@ public class Stream {
     // Connection-level flow control (StreamManager.maxData) provides the real limit.
     private static final long INITIAL_MAX_STREAM_DATA = 100_000_000; // 100 MB
 
+    // Cap on out-of-order bytes held while waiting for a gap to fill. Normally this
+    // is about one congestion window; growing far past it means the sender gave up
+    // on the missing packet and the gap will never fill. 100 MB of small frames
+    // per stream exhausted the phone's heap on bad networks. Out-of-order data is
+    // ACKed per packet, so the congestion window does not bound it: at 5 MB/s a few
+    // seconds of loss recovery legitimately buffer ~30 MB — hence 64 MB, not less.
+    static final long MAX_OUT_OF_ORDER_BYTES = 64L * 1024 * 1024; // 64 MB
+
     public Stream(long streamId) {
         this.streamId = streamId;
         this.sendState = StreamState.OPEN;
@@ -114,10 +122,11 @@ public class Stream {
         // frame that would fill the gap and free the whole buffer would itself
         // be rejected here, and the connection torn down as a flow-control
         // violation (killing every other stream on it too).
-        if (offset > recvOffset && recvData + data.length > maxRecvData) {
+        long outOfOrderCap = Math.min(maxRecvData, MAX_OUT_OF_ORDER_BYTES);
+        if (offset > recvOffset && recvData + data.length > outOfOrderCap) {
             throw new FlowControlViolationException(
                     "Stream " + streamId + " buffered " + recvData
-                    + " bytes, +" + data.length + " would exceed maxRecvData=" + maxRecvData);
+                    + " bytes, +" + data.length + " would exceed the out-of-order cap " + outOfOrderCap);
         }
 
         // Store in receive buffer

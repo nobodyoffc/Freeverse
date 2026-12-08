@@ -48,6 +48,12 @@ public class FudpNode implements Protocol.PacketListener {
     private final AtomicLong messageIdGenerator;
     private final ScheduledExecutorService scheduler;
     private ScheduledFuture<?> cleanupTask;
+    private ScheduledFuture<?> stallSweepTask;
+
+    /** How often incoming streams are checked for stalls. */
+    private static final long STALL_SWEEP_INTERVAL_MS = 15_000L;
+    /** Minimum time an incoming stream may go without in-order progress before it is dropped. */
+    private static final long MIN_STREAM_STALL_MS = 90_000L;
     private final Map<String, Long> lastPongInfoSent;
     private final List<MeterListener> meterListeners = new CopyOnWriteArrayList<>();
     
@@ -235,6 +241,11 @@ public class FudpNode implements Protocol.PacketListener {
             );
         }
 
+        stallSweepTask = scheduler.scheduleAtFixedRate(
+                this::sweepStalledStreams,
+                STALL_SWEEP_INTERVAL_MS, STALL_SWEEP_INTERVAL_MS, TimeUnit.MILLISECONDS
+        );
+
         // Apply max connections per FID config
         protocol.getConnectionManager().setMaxConnectionsPerFid(config.getMaxConnectionsPerFid());
         protocol.getConnectionManager().setLossDetectionMinThresholdMs(config.getLossDetectionMinThresholdMs());
@@ -247,6 +258,9 @@ public class FudpNode implements Protocol.PacketListener {
         if (!running) return;
         running = false;
 
+        if (stallSweepTask != null) {
+            stallSweepTask.cancel(false);
+        }
         if (cleanupTask != null) {
             cleanupTask.cancel(true);
         }
@@ -1093,8 +1107,18 @@ public class FudpNode implements Protocol.PacketListener {
                         boolean overflow = false;
                         long bufferedBytes = 0;
                         long assembleElapsedMs = 0;
+                        boolean droppedMidway = false;
+                        feed:
                         synchronized (assembler) {
                             long now = System.currentTimeMillis();
+                            if (assembler.isDropped()
+                                    || connection.getStreamManager().isRetired(streamId)) {
+                                // Dropped by the stall sweep while this packet was in
+                                // flight: never feed the rest of a message into a fresh
+                                // assembler (it would parse mid-message bytes as a header).
+                                droppedMidway = true;
+                                break feed;
+                            }
                             if (assembler.getFirstDataMs() == 0) {
                                 assembler.setFirstDataMs(now);
                             }
@@ -1104,11 +1128,14 @@ public class FudpNode implements Protocol.PacketListener {
                             // for messages that can never be assembled.
                             try {
                                 byte[] chunk;
+                                boolean inOrder = false;
                                 while ((chunk = stream.poll()) != null) {
                                     if (chunk.length > 0) {
                                         assembler.addData(chunk);
+                                        inOrder = true;
                                     }
                                 }
+                                if (inOrder) assembler.setLastInOrderMs(now);
                                 completeMessages = assembler.extractMessages();
                             } catch (IllegalStateException e) {
                                 // Message larger than the assembler cap — it can never be
@@ -1164,6 +1191,12 @@ public class FudpNode implements Protocol.PacketListener {
                             }
                         }
 
+                        if (droppedMidway) {
+                            dropStream(connection, connId, streamId, assembler,
+                                    "Response stream dropped while data was arriving");
+                            continue;
+                        }
+
                         if (overflow) {
                             connAssemblers.remove(streamId);
                             if (connAssemblers.isEmpty()) {
@@ -1205,6 +1238,15 @@ public class FudpNode implements Protocol.PacketListener {
                         }
                     }
                 } else if (connection.getStreamManager().isRetired(sf.getStreamId())) {
+                    // A stream retired mid-message (Protocol hit the out-of-order buffer
+                    // cap) still has its assembler: release it and fail its request.
+                    Map<Long, MessageFrameAssembler> connAssemblers = streamAssemblers.get(connId);
+                    MessageFrameAssembler stale = connAssemblers != null
+                            ? connAssemblers.get(sf.getStreamId()) : null;
+                    if (stale != null) {
+                        dropStream(connection, connId, sf.getStreamId(), stale,
+                                "Response stream dropped mid-message (too much data buffered behind a lost packet)");
+                    }
                     // Late retransmission of a stream whose message was already
                     // delivered — expected traffic, dropped by the frame handler.
                     log.debug("[FudpNode] Dropping late frame for retired stream {} from peer {} (conn={})",
@@ -1384,6 +1426,86 @@ public class FudpNode implements Protocol.PacketListener {
         } catch (Exception ignored) {
             // best-effort
         }
+    }
+
+    /**
+     * Drop incoming streams that have made no in-order progress for
+     * max(3 × request timeout, 90 s) of time in which their connection was receiving
+     * packets (time with no packets at all — Doze, a suspended peer — does not count). Such a stream is stuck behind a packet the sender
+     * gave up retransmitting, yet the sender keeps sending the rest of the message:
+     * every byte would otherwise sit in RAM (the stream's out-of-order buffer) or a
+     * spill file until the whole connection closes — and with it, its request would
+     * keep waiting while other traffic from the peer keeps it alive.
+     */
+    private void sweepStalledStreams() {
+        try {
+            long now = System.currentTimeMillis();
+            long stallMs = Math.max(3 * config.getRequestTimeoutMs(), MIN_STREAM_STALL_MS);
+            for (Map.Entry<Long, Map<Long, MessageFrameAssembler>> connEntry : streamAssemblers.entrySet()) {
+                long connId = connEntry.getKey();
+                PeerConnection conn = protocol.getConnectionManager().getByConnectionId(connId);
+                for (Map.Entry<Long, MessageFrameAssembler> e : connEntry.getValue().entrySet()) {
+                    MessageFrameAssembler assembler = e.getValue();
+                    long stalled;
+                    synchronized (assembler) {
+                        stalled = assembler.accrueStall(now,
+                                conn != null ? conn.getPacketsReceived() : -1,
+                                2 * STALL_SWEEP_INTERVAL_MS);
+                    }
+                    if (conn == null || stalled >= stallMs) {
+                        dropStream(conn, connId, e.getKey(), assembler,
+                                "Response stalled: no in-order data for " + stalled / 1000
+                                        + "s while packets kept arriving (stuck behind a lost packet)");
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[FudpNode] Stalled-stream sweep failed: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Drop one incoming stream mid-message: retire it (frees its out-of-order buffer;
+     * later frames for it are dropped on arrival, though their packets are still
+     * ACKed so the sender does not retransmit them), discard its assembler and spill
+     * file, and if it carried a RESPONSE/ERROR to a request still waiting here, fail
+     * that request now instead of leaving it to the idle timer.
+     *
+     * @param conn may be null if the connection is already gone
+     */
+    private void dropStream(PeerConnection conn, long connId, long streamId,
+                            MessageFrameAssembler assembler, String reason) {
+        // Retire first: an assembler created for this stream after the removal below
+        // then sees isRetired() and discards itself (see onPacketReceived).
+        long buffered = 0;
+        if (conn != null) {
+            Stream stream = conn.getStream(streamId);
+            if (stream != null) buffered = stream.getBufferedBytes();
+            conn.getStreamManager().retireStream(streamId);
+        }
+        Map<Long, MessageFrameAssembler> connAssemblers = streamAssemblers.get(connId);
+        if (connAssemblers != null) connAssemblers.remove(streamId, assembler);
+        int type;
+        long messageId;
+        synchronized (assembler) {
+            if (assembler.isDropped()) return; // someone else already dropped it
+            type = assembler.getHeaderType();
+            messageId = assembler.getHeaderMessageId();
+            assembler.markDropped();
+        }
+
+        log.warn("[FudpNode] Dropped stream {} on conn {} ({} out-of-order bytes freed, messageId={}): {}",
+                streamId, connId, buffered, messageId, reason);
+
+        // type < 0: the header never arrived, so the request can't be identified
+        // (messageIds use the full 64-bit range, so only the type marks "unknown").
+        if (type < 0 || conn == null) return;
+        if (type != MessageType.RESPONSE.getCode() && type != MessageType.ERROR.getCode()) return;
+        PendingRequest pending = pendingRequestWatch.get(messageId);
+        if (pending == null || !pending.peerId.equals(conn.getPeerId())) return;
+        pendingRequestWatch.remove(messageId);
+        messageHandler.cancelPendingRequest(messageId);
+        pending.future.completeExceptionally(new TimeoutException(reason));
     }
 
     /** Delete spill temp files whose last-modified time is older than {@code maxAgeMs}. */

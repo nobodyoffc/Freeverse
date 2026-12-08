@@ -17,8 +17,9 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class StreamFlowControlTest {
 
-    // Mirror of Stream.INITIAL_MAX_STREAM_DATA (private there).
-    private static final long MAX_RECV = 100_000_000L;
+    // Mirror of the out-of-order cap: min(Stream.INITIAL_MAX_STREAM_DATA = 100 MB,
+    // Stream.MAX_OUT_OF_ORDER_BYTES = 64 MB), both package-private there.
+    private static final long MAX_RECV = 64L * 1024 * 1024;
 
     /**
      * The core regression: fill the out-of-order buffer to the cap by holding

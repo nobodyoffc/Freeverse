@@ -27,24 +27,24 @@ class Phase1HardeningTest {
     @Test
     void streamThrowsWhenBufferedDataExceedsMaxRecvData() {
         Stream stream = new Stream(0L);
-        // Default maxRecvData = 100_000_000 (~95.4 MiB). Force many
-        // out-of-order chunks that never close the gap (offset 0 is missing)
-        // so they accumulate in recvBuffer.
+        // Out-of-order data is capped at min(maxRecvData = 100_000_000,
+        // MAX_OUT_OF_ORDER_BYTES = 64 MiB). Force many out-of-order chunks that
+        // never close the gap (offset 0 is missing) so they accumulate in recvBuffer.
         byte[] chunk = new byte[1024 * 1024]; // 1 MiB
-        // 90 × 1 MiB = ~94.4 MiB, comfortably under the 100 MB cap.
-        for (int i = 0; i < 90; i++) {
+        // 60 × 1 MiB = 60 MiB, comfortably under the 64 MiB cap.
+        for (int i = 0; i < 60; i++) {
             long off = (long) (i + 1) * chunk.length; // skip offset 0
             stream.onDataReceived(off, chunk, false);
         }
 
-        // An 11 MiB chunk would push us over (~94.4 + 11 > 100 MB).
-        byte[] big = new byte[11 * 1024 * 1024];
-        long bigOffset = 91L * chunk.length;
+        // A 5 MiB chunk would push us over (60 + 5 > 64 MiB).
+        byte[] big = new byte[5 * 1024 * 1024];
+        long bigOffset = 61L * chunk.length;
         FlowControlViolationException ex = assertThrows(
                 FlowControlViolationException.class,
                 () -> stream.onDataReceived(bigOffset, big, false));
-        assertTrue(ex.getMessage().contains("maxRecvData"),
-                "exception should reference maxRecvData: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("out-of-order cap"),
+                "exception should name the out-of-order cap: " + ex.getMessage());
     }
 
     @Test

@@ -1699,16 +1699,13 @@ public class Protocol {
                 try {
                     stream.onDataReceived(streamFrame.getOffset(), streamFrame.getData(), streamFrame.isFin());
                 } catch (fudp.stream.FlowControlViolationException e) {
-                    log.warn("[Protocol] Flow control violation on connection {} from peer {}: {}",
-                            conn.getConnectionId(), conn.getPeerId(), e.getMessage());
-                    try {
-                        close(conn.getConnectionId(),
-                                ConnectionCloseFrame.FLOW_CONTROL_ERROR, "Stream buffer overflow");
-                    } catch (IOException ignored) {
-                        // Best-effort close
-                    }
-                    connectionManager.removeConnection(conn.getConnectionId());
-                    replayProtection.removeConnection(conn.getConnectionId());
+                    // Too much data buffered behind a gap: this stream's message can't
+                    // complete. Drop only this stream (freeing its buffer; later frames
+                    // for it are dropped on arrival) and keep the connection, which
+                    // carries every other request and service to this peer.
+                    log.warn("[Protocol] Dropping stream {} on connection {} from peer {}: {}",
+                            streamFrame.getStreamId(), conn.getConnectionId(), conn.getPeerId(), e.getMessage());
+                    conn.getStreamManager().retireStream(streamFrame.getStreamId());
                 }
             }
 
