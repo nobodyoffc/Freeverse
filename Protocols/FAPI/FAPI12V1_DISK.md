@@ -199,8 +199,8 @@ Binary data (102,400 bytes of file content) follows the JSON header in the wire 
 Retrieve a file by its DID.
 
 - **Category**: Binary operation
-- **Request**: `params` with `id` (string, the file's Disk ID).
-- **Response**: The JSON header contains file metadata. Binary data follows the JSON header (file content). The `dataSize` field in the response indicates the file size.
+- **Request**: `params` with `id` (string, the file's Disk ID), and optionally a byte range: `offset` (integer, default 0) and `length` (integer, default: to the end of the file). See [Ranged retrieval](#ranged-retrieval).
+- **Response**: The JSON header contains file metadata; its `size` is always the size of the whole file. Binary data follows the JSON header: the file content, or the requested range of it. The `dataSize` field in the response is the number of bytes that follow.
 - **Charging**: Charged according to the FAPI server's pricing model. The `charged` field in the response reflects the actual amount deducted.
 - **Side effect**: For time-limited files, the expiration timer is automatically extended upon successful retrieval to `max(currentExpire, now + defaultDataLifeDays * 86400000)`.
 
@@ -237,6 +237,34 @@ Retrieve a file by its DID.
 ```
 
 Binary data (524,288 bytes of file content) follows the JSON header in the response wire format.
+
+#### Ranged retrieval
+
+A client MAY ask for part of a file, so that it can download a large file in pieces and resume after an interruption instead of starting again from the first byte.
+
+- `offset` MUST be at least 0 and less than the file's size, and `length` MUST be greater than 0; otherwise the server responds `400 Bad Request`. A range that runs past the end of the file is clipped at the end.
+- The server MUST report the whole file's size in the metadata's `size`, so the client knows when it holds every byte. It is charged for the bytes it actually sends (FAPI4).
+- A request without `offset` and `length` returns the whole file, as before.
+- The client MUST verify the assembled file against the DID (§5.1) before using it, and MUST discard it on a mismatch. Because the DID is the content's hash, pieces may come from different servers holding the same DID.
+- **Servers without range support** ignore the two parameters and send the whole file. A client detects this without ambiguity: past offset 0, a correct ranged reply is always shorter than the file, so a reply exactly the file's size (or one whose metadata has no `size`) is the whole file and replaces any partial data.
+
+The reference clients (FC-JDK and FC-AJDK `FapiClient.diskGet` with a part file) request 1 MiB pieces, append them to a partial file named by the DID, retry a piece that times out or meets a transient server error (408, 429, 500, 502–504) up to three times, and otherwise keep the partial file for the next attempt. The Android client deletes partial files untouched for 7 days.
+
+**Ranged request example** (the second MiB of the file above would be `"offset": 1048576, "length": 1048576`):
+
+```json
+{
+  "id": "req-1711612801000-a1b2c3d4",
+  "api": "disk.get",
+  "params": {
+    "id": "5df6e0e2761358c581d049d9256d89db6f11d54f94ee7196f28cf05b38783f34",
+    "offset": 262144,
+    "length": 131072
+  }
+}
+```
+
+The response has the same metadata (`"size": 524288`) with `"dataSize": 131072`, followed by bytes 262,144 to 393,215 of the file.
 
 ### 4.4. disk.check
 
@@ -382,6 +410,10 @@ This is version 1 of the DISK component specification. Future versions MAY intro
 - Extended query capabilities for metadata search.
 - Configurable deduplication policies.
 - Additional synchronization controls for mirroring DISK data between FAPI servers.
+
+|Ver|Date|Changes|
+|---|---|---|
+|1 (rev)|2026-12-08|`disk.get` accepts an optional byte range (`offset`, `length`) and always reports the whole file's size in `size`, so clients can download in pieces and resume after an interruption ([Ranged retrieval](#ranged-retrieval)). Servers without it send the whole file, which clients detect. Previously a download that broke off on a bad network had to start again from byte 0, and was charged again in full.|
 
 Version increments follow the FAPI versioning rules. Non-breaking additions (new optional fields, new methods) MAY be introduced within the same version. Breaking changes to existing method signatures or semantics REQUIRE a new version number.
 

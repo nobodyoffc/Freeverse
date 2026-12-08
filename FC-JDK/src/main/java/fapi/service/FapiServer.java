@@ -989,7 +989,10 @@ public class FapiServer implements NodeEventListener {
                     // Stream the response: header + file content via InputStream
                     log.info("Streaming response for {} to {}: requestId={}, statusCode={}, fileSize={}",
                         fapiRequest.getApi(), peerId, requestId, statusCode, streamSize);
-                    try (java.io.InputStream fileStream = java.nio.file.Files.newInputStream(streamPath)) {
+                    try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+                                streamPath, java.nio.file.StandardOpenOption.READ);
+                         java.io.InputStream fileStream = java.nio.channels.Channels.newInputStream(
+                                channel.position(fapiResponse.getStreamSourceOffset()))) {
                         fudpNode.respondWithStream(peerId, connectionId, requestId, statusCode,
                             headerBytes, fileStream, streamSize);
                     }

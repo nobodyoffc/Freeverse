@@ -1328,6 +1328,57 @@ public class FapiClient {
      * @param progressCallback Optional: callback receiving cumulative bytes received
      * @return DiskItem metadata if successful, or null on failure
      */
+    /**
+     * Download a file from DISK in pieces, resuming from {@code partFile} when an earlier
+     * attempt broke off (see {@link DiskRangeDownloader}). The finished file is checked
+     * against {@code did} before it is moved to {@code outputFile}. On failure the part
+     * file is kept for the next attempt, unless it was found to be wrong.
+     *
+     * @param partFile where the partial download is kept; null downloads in one piece
+     * @param progressCallback receives the bytes held so far, resumed part included
+     */
+    public data.fcData.DiskItem diskGet(String did, java.io.File outputFile,
+                                        LongConsumer progressCallback, java.io.File partFile) {
+        if (partFile == null) return diskGet(did, outputFile, progressCallback);
+        if (did == null || !did.matches("[0-9a-fA-F]{64}")) {
+            lastError = new IllegalArgumentException("Invalid ID: must be 64 hex characters");
+            return null;
+        }
+        DiskRangeDownloader downloader = new DiskRangeDownloader();
+        data.fcData.DiskItem meta = downloader.download(did, outputFile, partFile, progressCallback,
+                (offset, length, progress) -> fetchDiskPiece(did, offset, length, partFile, progress));
+        lastCharged = downloader.getCharged();
+        if (meta == null) {
+            lastError = new IOException(downloader.getLastError() != null
+                    ? downloader.getLastError() : "Download failed");
+        }
+        return meta;
+    }
+
+    /** One ranged disk.get, written to a temp file beside {@code partFile}. */
+    private DiskRangeDownloader.Piece fetchDiskPiece(String did, long offset, long length,
+            java.io.File partFile, LongConsumer progress) throws IOException {
+        Map<String, Object> params = new HashMap<>();
+        params.put(FieldNames.ID, did);
+        params.put("offset", offset);
+        params.put("length", length);
+        FapiRequest fapiRequest = FapiRequest.operation("disk.get", params);
+        UnifiedResponse unified = requestWithBinaryData(fapiRequest, null, requestTimeoutSeconds, null, progress);
+        if (unified == null || unified.response() == null) {
+            return new DiskRangeDownloader.Piece(500, "No response from server", null, null, null);
+        }
+        FapiResponse response = unified.response();
+        int code = response.getCode() != null ? response.getCode() : 0;
+        if (code != 0) {
+            return new DiskRangeDownloader.Piece(code, response.getMessage(), null, null, response.getCharged());
+        }
+        java.io.File pieceFile = java.io.File.createTempFile("piece_", ".tmp", partFile.getParentFile());
+        byte[] content = unified.binaryData();
+        java.nio.file.Files.write(pieceFile.toPath(), content != null ? content : new byte[0]);
+        data.fcData.DiskItem meta = utils.ObjectUtils.objectToClass(response.getData(), data.fcData.DiskItem.class);
+        return new DiskRangeDownloader.Piece(0, null, meta, pieceFile, response.getCharged());
+    }
+
     public data.fcData.DiskItem diskGet(String did, java.io.File outputFile,
                                         LongConsumer progressCallback) {
         if (did == null || did.length() != 64) {

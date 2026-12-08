@@ -73,6 +73,12 @@ public class FapiResponse extends FcObject {
      */
     private transient long streamSourceSize;
 
+    /**
+     * Transient: where in the stream source file to start (a ranged disk.get). The
+     * response carries {@link #streamSourceSize} bytes from this offset.
+     */
+    private transient long streamSourceOffset;
+
     public FapiResponse() {
     }
     
@@ -301,6 +307,14 @@ public class FapiResponse extends FcObject {
     
     public void setStreamSourceSize(long streamSourceSize) {
         this.streamSourceSize = streamSourceSize;
+    }
+
+    public long getStreamSourceOffset() {
+        return streamSourceOffset;
+    }
+
+    public void setStreamSourceOffset(long streamSourceOffset) {
+        this.streamSourceOffset = streamSourceOffset;
     }
     
     /**

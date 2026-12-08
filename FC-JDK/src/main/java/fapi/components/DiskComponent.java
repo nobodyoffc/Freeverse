@@ -433,6 +433,19 @@ public class DiskComponent extends AbstractFapiComponent {
      * loading the entire file into a byte[] array. FapiServer will stream the file
      * content directly through the FUDP transport.
      */
+    /** disk.get range parameters. */
+    static final String OFFSET = "offset";
+    static final String LENGTH = "length";
+
+    private static long toLong(Object v) {
+        if (v instanceof Number n) {
+            double d = n.doubleValue();
+            if (d != Math.rint(d)) throw new NumberFormatException(String.valueOf(v));
+            return n.longValue();
+        }
+        return Long.parseLong(String.valueOf(v).trim());
+    }
+
     private UnifiedResponse handleUnifiedGet(FapiRequest request) {
         String requestId = request.getId();
         
@@ -464,17 +477,46 @@ public class DiskComponent extends AbstractFapiComponent {
                 null);
         }
         
+        // Optional byte range, so a client can download a large file in pieces and
+        // resume after an interruption: "offset" (default 0) and "length" (default:
+        // to the end; clipped at the end). Clients that send neither get the whole file.
+        long offset;
+        long length;
+        try {
+            offset = params.containsKey(OFFSET) ? toLong(params.get(OFFSET)) : 0;
+            length = params.containsKey(LENGTH) ? toLong(params.get(LENGTH)) : fileSize - offset;
+        } catch (NumberFormatException e) {
+            return new UnifiedResponse(
+                errorResponse(requestId, FapiCode.BAD_REQUEST, "offset and length must be integers"),
+                null);
+        }
+        if (offset < 0 || offset >= fileSize || length <= 0) {
+            return new UnifiedResponse(
+                errorResponse(requestId, FapiCode.BAD_REQUEST,
+                    "Bad range: offset=" + offset + " length=" + length + " fileSize=" + fileSize),
+                null);
+        }
+        length = Math.min(length, fileSize - offset);
+
         // Get metadata and extend expire (accessing data keeps it alive)
         DiskItem metadata = diskHandler.getMetadata(did);
         if (metadata != null) {
             metadata = diskHandler.extendExpire(metadata, false, defaultDataLifeDays);
         }
+        // The client needs the whole file's size to know when a ranged download is
+        // complete: always report it.
+        if (metadata == null) {
+            metadata = new DiskItem(did, null, null, fileSize);
+        } else if (metadata.getSize() == null || metadata.getSize() != fileSize) {
+            metadata.setSize(fileSize);
+        }
         
         // Build response with streaming source (file path) instead of byte[]
         FapiResponse response = successResponse(requestId, metadata);
-        response.setDataSize(fileSize);
+        response.setDataSize(length);
         response.setStreamSourcePath(filePath);
-        response.setStreamSourceSize(fileSize);
+        response.setStreamSourceOffset(offset);
+        response.setStreamSourceSize(length);
         
         // Return with null binaryData — FapiServer will detect streamSourcePath and stream
         return new UnifiedResponse(response, null);
