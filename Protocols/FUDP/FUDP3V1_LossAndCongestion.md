@@ -422,11 +422,13 @@ function onAck(ackedBytes):
             // growth never stalls in the curve's flat region near wMax.
             renoIncrement = max(1, MSS * ackedBytes / max(1, cwnd))
 
-            // Growth per ACK is capped at the ACKed byte count (slow-start
-            // rate): guards against a large cubic target computed after an
-            // idle or application-limited period opening the window in one
-            // jump disconnected from recent delivery evidence.
-            growth = min(max(renoIncrement, target - cwnd), ackedBytes)
+            // Growth per ACK is capped at HALF the ACKed byte count, so the
+            // window grows at most 1.5x per round trip (RFC 9438 §4.2 clamps
+            // the target to 1.5 * cwnd). A target that ran far ahead of the
+            // window -- after an idle or application-limited period, or a
+            // long epoch without a congestion cut (random losses do not cut)
+            // -- would otherwise grow the window at the slow-start rate.
+            growth = min(max(renoIncrement, target - cwnd), max(1, ackedBytes / 2))
             if growth > 0:
                 cwnd += growth
 
@@ -437,15 +439,53 @@ function onAck(ackedBytes):
 ```
 
 ```
-// On loss detected: reduce the congestion window
-function onLoss():
+// On gap-detected loss: reduce the congestion window -- unless the loss is
+// random (see "Random-loss tolerance" below). Called at most once per second
+// per connection, counting only calls that cut: a random loss does not start
+// that interval, so a congestion loss right after it is not ignored.
+// minRtt is 0 (unknown) until the first RTT sample: the loss is congestion.
+function onLoss(smoothedRtt, minRtt):   // returns true if the window was cut
+    if state != SLOW_START
+            and minRtt > 0
+            and smoothedRtt - minRtt < max(10 ms, minRtt / 4)
+            and recentLossRate() is known and <= LossTolerance:
+        return false                 // random loss: no cut, epoch untouched
     wMax = cwnd
     cwnd = cwnd * Beta
     cwnd = max(cwnd, MIN_WINDOW)
     ssthresh = cwnd
     state = RECOVERY
     epochStart = now()
+    return true
+
+// A packet adds its bytes to lostBytes ONCE, when its loss is first detected
+// BY AN ACK GAP -- not when it is retransmitted, since retransmission is
+// budgeted per cycle and the backlog would make the rate lag under heavy
+// loss. Timeout-only losses are not counted: one RTT spike expires a whole
+// flight spuriously (§4.1.2) and would push the rate past LossTolerance. If
+// a counted packet is ACKed after all (reordering), its bytes are taken off
+// lostBytes again -- also when the ACK arrives after the packet was already
+// retransmitted. Every ACKed packet adds to ackedBytes. Both are kept in two
+// consecutive 1-second buckets (current and previous).
+function recentLossRate():
+    total = lost + acked over both buckets
+    if total < 30,000 bytes: return unknown
+    return lost / total
 ```
+
+**Random-loss tolerance.** On radio and cross-border paths packets are lost at a steady rate unrelated to the sending rate. Cutting the window by Beta on each such loss drives it to a trickle, whatever the path's capacity. This was observed in the field (2026-12-09): a phone on a China mainland mobile network downloading from a Singapore server, with about 2% loss, slid from ~700 KB/s to ~90 KB/s over a 22 MB file. A sender SHOULD therefore treat a loss as random, and leave the window alone, only when BOTH congestion signals are absent:
+
+- **No queue in the RTT** (after TCP Veno): the smoothed RTT is within max(10 ms, minRtt/4) of the minimum RTT. A bottleneck queue raises the RTT before it overflows.
+- **A low recent loss rate** (after BBRv2's loss threshold): at most `LossTolerance` (5%) of the bytes resolved in the last 1–2 seconds were lost, over at least 30,000 bytes. A policer, or a bottleneck without a queue, drops a fast-growing share once the sending rate exceeds it, so this check is what makes the sender back off when the RTT gives no warning.
+
+Slow start always ends on its first loss with the normal Beta cut, because both signals lag a window that doubles every round trip. A random loss MUST NOT touch the CUBIC state (`wMax`, `epochStart`) either. Even a mild cut restarts the epoch at the flat start of the cubic curve, and one such restart per loss signal froze the window just as surely as the full cut did. Any loss that is not random gets the full Beta cut as before. A sender that lacks the RTT or loss-rate information MUST treat every loss as congestion.
+
+In the reference simulation (`WanSimulationThroughputTest`, `CongestionControlRandomLossTest`):
+- **Random loss.** On a 1.5 MB/s bottleneck with a 300 ms RTT and 2% random loss, an 8 MB upload ran at 127–431 KB/s before this change and 585–920 KB/s after.
+- **Policer.** Behind a policer that drops everything over 1.5 MB/s beyond a 20 ms burst, with no queue, the losses were still taken for congestion: 0–1 random against 4–5 cuts per upload.
+- **Without the loss-rate check.** The same policer saw one cut in total and dropped about 4,000–4,700 of ~6,450 packets.
+
+How far the window backs off from a policer is unchanged CUBIC behaviour. In a warm JVM it still lets a policer drop a quarter or more of the packets, which may deserve a separate look.
 
 ```
 // On send: track bytes in flight
@@ -565,6 +605,7 @@ The same holds for packets carrying only DATAGRAM frames (with or without ACK fr
 |1|2026-03-28|Initial specification.|
 |1 (rev)|2026-12-08|§4.3: abandoning a STREAM frame abandons its stream — the sender stops sending it, drops its other unacknowledged packets, and reports it to the message layer (FUDP6), which sends an ERROR for an abandoned RESPONSE or fails an abandoned REQUEST locally. Max Retransmit Count made configurable. Wire format unchanged. Discovered via a large download over a very lossy network: after abandoning one packet, the server kept sending the rest of the file, which the phone buffered behind the gap until it ran out of memory.|
 |1 (rev)|2026-12-08|§2.1: STOP_SENDING (FUDP2) is not ack-eliciting and never retransmitted. §4.3: receiving STOP_SENDING abandons the stream like reaching Max Retransmit Count, without the ERROR report.|
+|1 (rev)|2026-12-09|§5.3: random-loss tolerance. A loss outside slow start, with no queue in the RTT and a recent loss rate of at most 5%, leaves the window and CUBIC epoch untouched; every other loss cuts by Beta as before. Only gap-detected losses count toward the loss rate, and a loss later ACKed is taken off again. Only actual cuts start the once-per-second limit. Window growth in congestion avoidance is capped at 1.5× per round trip (RFC 9438). Sender-side only, wire format unchanged. Field case: ~2% loss from a China mainland mobile network to a Singapore server slid a download from ~700 KB/s to ~90 KB/s.|
 |1 (rev)|2026-09-23|§2.1 [Reading an ACK Frame: Cost](#reading-an-ack-frame-cost): a sender MUST NOT expand an ACK frame's ranges into individual packet numbers; it walks its outstanding packets instead, and a receiver builds the ranges without walking the retained set. Both were linear in the retention window, hence quadratic in the transfer rate: the sender fell behind the ACK stream, its RTT estimate passed the loss timeout, and it retransmitted packets that had already arrived. §4.1.1: the suspected-lost set MUST be bounded.|
 |1 (rev)|2026-09-22|For the DATAGRAM frame (FUDP7): (1) §2.1 — DATAGRAM is not ack-eliciting. Every non-eliciting packet (ACK-only as well as DATAGRAM-only) is recorded in the retained set without triggering an ACK, and pruned on insert. Previously the peer's ACK-only packets were holes, and traffic in both directions saturated MAX_RANGES_PER_FRAME without any loss. ACK frames are limited to one packet, and piggybacked only when they fit whole; senders ignore untracked numbers in ACK ranges; a duplicate packet number keeps its first receive time. (2) §3.2 — RTT is sampled from the largest newly acknowledged tracked packet, not only when Largest Acknowledged is tracked. (3) §4.1.1 — the reordering gap is counted in tracked packets, not packet numbers, which untracked ACK-only and DATAGRAM-only packets also consume. (4) §5.4.3 — optional stream rate cap for calls. (5) §5.5 — DATAGRAM-only packets are not counted in bytes in flight.|
 |1 (rev)|2026-07-14|Major revision covering a field investigation into a real WAN path (independently measured near 1 MB/s, e.g. via scp) sustaining only tens of KB/s over FUDP: (1) §2.1 — ACK generation MUST be redundant over a retention window, not fire-once, since a single lost ACK packet previously orphaned its covered packet numbers permanently; (2) §4.1 — re-enabled gap-based loss detection with an adaptive, evidence-driven reordering threshold (previously fixed and too tight for deeply-reordering routes), added an RTT age guard, and made the timeout threshold adaptive-but-capped with per-packet exponential backoff; (3) §4.3 — congestion-window reduction MUST be gated on gap-detected loss only, since timeout-only "loss" is routinely spurious on jittery paths and was previously pinning the window at its floor on every RTT spike; raised Max Retransmit Count 30→60 to match the backoff; (4) §5.3 — fixed the CUBIC growth function to operate in MSS (packet) units per RFC 8312 rather than bytes, correcting a unit error that made the window's growth phase roughly two orders of magnitude slower than its Beta-multiplicative shrink phase; (5) §5.4 — added a mandatory congestion-window gate on bulk-send loops and replaced fixed-size-burst pacing with rate-based (leaky-bucket) pacing derived from cwnd/RTT, since burst pacing was clipped by shallow bottleneck buffers and ingress policers even at low average rates; (6) §5.5 — fixed `onSend` to count only ack-eliciting packets, closing a `bytesInFlight` leak from ACK-only traffic that could permanently stall a congestion-window-gated sender.|

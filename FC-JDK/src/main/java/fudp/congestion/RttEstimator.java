@@ -13,10 +13,13 @@ public class RttEstimator {
     private static final long INITIAL_RTT_MS = 50;
     private static final long MIN_RTT_MS = 1;
 
-    private long smoothedRtt;
-    private long rttVariance;
-    private long minRtt;
-    private boolean firstSample = true;
+    // Written on the ACK path, read by the pacer and the loss/retransmit
+    // path on other threads: volatile so readers see current values and a
+    // long is never torn (32-bit ART).
+    private volatile long smoothedRtt;
+    private volatile long rttVariance;
+    private volatile long minRtt;
+    private volatile boolean firstSample = true;
 
     public RttEstimator() {
         this.smoothedRtt = INITIAL_RTT_MS;
@@ -78,6 +81,11 @@ public class RttEstimator {
      */
     public long getRttVariance() {
         return rttVariance;
+    }
+
+    /** True once at least one RTT sample has been taken. */
+    public boolean hasSample() {
+        return !firstSample;
     }
 
     /**

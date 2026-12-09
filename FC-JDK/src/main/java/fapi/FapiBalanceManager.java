@@ -205,18 +205,28 @@ public class FapiBalanceManager implements Closeable {
     }
     
     /**
-     * Open LevelDB with stale lock handling and corrupted log recovery.
+     * Open LevelDB, recovering from corrupted log files.
+     *
+     * <p>The LOCK file is left alone. LevelDB never deletes it; it holds an OS file lock on it,
+     * which the OS releases when the process ends (also on Ctrl+C or kill -9). So a LOCK file
+     * left over from an earlier run is harmless and LevelDB reopens over it, while a LOCK held by
+     * a running process makes the open fail. Deleting the file by its age (as this did before)
+     * would let a second server open the same database next to the first one.
      */
     private DB openLevelDb(Path dbPath) throws IOException {
         File dbFolder = dbPath.toFile();
-        handleStaleLock(dbFolder);
-
         Options options = new Options();
         options.createIfMissing(true);
 
         try {
             return Iq80DBFactory.factory.open(dbFolder, options);
         } catch (IOException e) {
+            if (isLockConflict(e)) {
+                // Another process has this database open: never "recover" (that would delete its
+                // live log files).
+                throw new IOException("The balance database " + dbFolder
+                        + " is in use by another process. Is another FapiServer running on it?", e);
+            }
             log.warn("First LevelDB open failed ({}). Attempting recovery by removing log files...", e.getMessage());
             // The iq80 LevelDB recovery reads *.log files; if they are corrupted/timed-out, remove them.
             File[] logFiles = dbFolder.listFiles((dir, name) -> name.endsWith(".log"));
@@ -228,24 +238,17 @@ public class FapiBalanceManager implements Closeable {
                     }
                 }
             }
-            handleStaleLock(dbFolder);
             return Iq80DBFactory.factory.open(dbFolder, options);
         }
     }
 
-    private void handleStaleLock(File dbFolder) {
-        File lockFile = new File(dbFolder, "LOCK");
-        if (!lockFile.exists()) return;
-
-        long lockAge = System.currentTimeMillis() - lockFile.lastModified();
-        long staleThreshold = 5 * 60 * 1000; // 5 minutes
-
-        if (lockAge > staleThreshold) {
-            log.warn("Found stale LOCK file ({} ms old) in {}. Removing.", lockAge, dbFolder);
-            if (!lockFile.delete()) {
-                log.error("Failed to remove stale LOCK file: {}", lockFile.getAbsolutePath());
-            }
+    /** iq80's DbLock: {@code IOException("Unable to acquire lock on '<file>'")}. */
+    static boolean isLockConflict(IOException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String m = t.getMessage();
+            if (m != null && m.contains("Unable to acquire lock")) return true;
         }
+        return false;
     }
 
     /**

@@ -17,6 +17,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongConsumer;
+import java.util.function.LongSupplier;
 
 /**
  * Downloads a DISK file in pieces (ranged {@code disk.get}), appending each piece to a
@@ -30,13 +31,23 @@ import java.util.function.LongConsumer;
  * <p>A server that predates ranged {@code disk.get} ignores the range and sends the
  * whole file. That is detected without ambiguity: past byte 0 a correct piece is always
  * smaller than the file, so a reply exactly the file's size is the whole file.
+ *
+ * <p>Piece size adapts to the link: each piece is sized to take about
+ * {@link #TARGET_PIECE_MS} at the speed of the one before, at most doubling per piece,
+ * between {@link #PIECE_BYTES} and {@link #MAX_PIECE_BYTES}. Each piece costs a round
+ * trip of idle time, which on a fast link was about half of every 1 MiB piece; on a slow
+ * link pieces stay at 1 MiB, so a broken-off piece loses little.
  */
 public final class DiskRangeDownloader {
 
     private static final Logger log = LoggerFactory.getLogger(DiskRangeDownloader.class);
 
-    /** Bytes requested per piece. */
+    /** Bytes requested for the first piece, and the least ever requested per piece. */
     public static final long PIECE_BYTES = 1024L * 1024;
+    /** The most requested per piece (messages up to 16 MB are held in memory by FUDP). */
+    public static final long MAX_PIECE_BYTES = 8L * 1024 * 1024;
+    /** How long a piece should take: the next piece is sized from the last one's speed. */
+    static final long TARGET_PIECE_MS = 4000;
     /** Tries per piece for timeouts and network errors before giving up (the .part is kept). */
     public static final int PIECE_ATTEMPTS = 3;
     /**
@@ -90,15 +101,34 @@ public final class DiskRangeDownloader {
     private DiskItem meta;
     private long charged;
     private final long pieceBytes;
+    private final long maxPieceBytes;
     private final long retryDelayMs;
+    private final LongSupplier clockMs;
 
     public DiskRangeDownloader() {
-        this(PIECE_BYTES, 2000);
+        this(PIECE_BYTES, MAX_PIECE_BYTES, 2000, () -> System.nanoTime() / 1_000_000);
     }
 
+    /** Fixed piece size (for tests). */
     DiskRangeDownloader(long pieceBytes, long retryDelayMs) {
+        this(pieceBytes, pieceBytes, retryDelayMs, () -> System.nanoTime() / 1_000_000);
+    }
+
+    DiskRangeDownloader(long pieceBytes, long maxPieceBytes, long retryDelayMs, LongSupplier clockMs) {
         this.pieceBytes = pieceBytes;
+        this.maxPieceBytes = Math.max(pieceBytes, maxPieceBytes);
         this.retryDelayMs = retryDelayMs;
+        this.clockMs = clockMs;
+    }
+
+    /**
+     * The next piece's size: what the last piece's speed delivers in {@link #TARGET_PIECE_MS},
+     * at most twice the last request, within [{@code pieceBytes}, {@code maxPieceBytes}].
+     */
+    long nextPieceBytes(long requested, long received, long elapsedMs) {
+        long target = elapsedMs <= 0 ? Long.MAX_VALUE : received * TARGET_PIECE_MS / elapsedMs;
+        long next = Math.min(target, requested * 2);
+        return Math.max(pieceBytes, Math.min(maxPieceBytes, next));
     }
 
     public String getLastError() {
@@ -150,11 +180,20 @@ public final class DiskRangeDownloader {
 
     private DiskItem downloadLocked(String did, File outputFile, File partFile, LongConsumer progress,
                                     PieceFetcher fetcher) throws Exception {
+        // Two requests for the same file (two taps, or a thumbnail and the viewer) meet at
+        // the lock: the second waits, then finds the first one's finished file. Only a file
+        // already here is hashed, so a normal download costs nothing extra.
+        if (outputFile.exists() && outputFile.length() > 0 && matchesDid(outputFile, did)) {
+            long have = outputFile.length();
+            log.info("{}: already downloaded ({} bytes), by a download that held the lock before this one", did, have);
+            return new DiskItem(did, null, null, have);
+        }
         File dir = partFile.getParentFile();
         if (dir != null) //noinspection ResultOfMethodCallIgnored
             dir.mkdirs();
         long total = -1;
         int failures = 0;
+        long next = pieceBytes; // this piece's size; adapts to the link once the file's size is known
         long resumedFrom = partFile.exists() ? partFile.length() : 0;
         if (resumedFrom > 0) {
             log.info("{}: resuming at {} bytes", did, resumedFrom);
@@ -168,10 +207,14 @@ public final class DiskRangeDownloader {
                     return null;
                 }
             }
-            long want = total >= 0 ? Math.min(pieceBytes, total - offset) : pieceBytes;
+            // Until the size is known, always exactly pieceBytes: the no-size check below
+            // relies on it.
+            long want = total >= 0 ? Math.min(next, total - offset) : pieceBytes;
             final long base = offset;
+            long started = clockMs.getAsLong();
             Piece piece = fetcher.fetch(offset, want,
                     progress == null ? null : bytes -> progress.accept(base + bytes));
+            long elapsedMs = clockMs.getAsLong() - started;
             if (piece == null || piece.code != 0) {
                 int code = piece == null ? 500 : piece.code;
                 String msg = piece == null ? "no response" : piece.message;
@@ -189,6 +232,7 @@ public final class DiskRangeDownloader {
                     discard(partFile, did, "server rejected range at " + offset + ": " + msg);
                     return null;
                 }
+                next = pieceBytes; // a failed piece: back to small pieces
                 if (RETRYABLE.contains(code) && ++failures < PIECE_ATTEMPTS) {
                     log.warn("{}: piece at {} failed ({} {}), retry {} of {}",
                             did, offset, code, msg, failures, PIECE_ATTEMPTS - 1);
@@ -242,6 +286,11 @@ public final class DiskRangeDownloader {
             append(piece.data, partFile);
             deleteQuietly(piece.data);
             total = size;
+            long resized = nextPieceBytes(want, received, elapsedMs);
+            if (resized != next) {
+                log.info("{}: {} bytes took {} ms; next pieces {} KB", did, received, elapsedMs, resized / 1024);
+            }
+            next = resized;
         }
 
         return finish(did, partFile, outputFile, total, resumedFrom);
