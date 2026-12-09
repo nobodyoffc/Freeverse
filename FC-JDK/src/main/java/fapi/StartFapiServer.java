@@ -25,6 +25,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * FAPI服务端启动类（重构版）
@@ -48,6 +49,8 @@ public class StartFapiServer {
     private static BufferedReader br;
     private static FapiServer fapiServer;
     private static Appender<ILoggingEvent> detachedConsoleAppender;
+    /** {@link #cleanup()} runs once: from the menu's quit, main's finally, or the shutdown hook. */
+    private static final AtomicBoolean cleanedUp = new AtomicBoolean();
 
     /**
      * @param args {@code --light}: when this server's settings are first created, make it a light
@@ -59,6 +62,9 @@ public class StartFapiServer {
         boolean light = java.util.Arrays.asList(args).contains("--light");
         br = new BufferedReader(new InputStreamReader(System.in));
         if (fapi.migrate.MigrationCli.run(args, br)) return;
+        // Ctrl+C, kill (SIGTERM) and logout (SIGHUP) end the JVM without reaching the menu's
+        // quit or main's finally; close the databases and the FUDP node the same way then.
+        Runtime.getRuntime().addShutdownHook(new Thread(StartFapiServer::cleanup, "fapi-shutdown"));
         Menu.welcome(SERVER_NAME + (light ? " (light)" : ""));
         
         try {
@@ -773,7 +779,7 @@ public class StartFapiServer {
      * 清理资源
      */
     private static void cleanup() {
-        if (fapiServer != null) {
+        if (fapiServer != null && cleanedUp.compareAndSet(false, true)) {
             try {
                 log.info("Stopping FAPI_No1_NrC7 Server...");
                 
