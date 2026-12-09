@@ -208,6 +208,9 @@ public class PeerConnection {
 
             // Update congestion control
             congestionControl.onAck(sent.size);
+            if (sent.isLossCounted()) {
+                congestionControl.onSpuriousLoss(sent.size);
+            }
         }
 
         // Packets previously marked as suspected lost but now ACKed were false
@@ -218,6 +221,10 @@ public class PeerConnection {
             if (!covers(intervals, entry.getKey())) continue;
             it.remove();
             ackedAfterSuspectedLost++;
+            Integer countedBytes = lossCountedBytes.remove(entry.getKey());
+            if (countedBytes != null) {
+                congestionControl.onSpuriousLoss(countedBytes);
+            }
             // Spurious loss = the path reorders deeper than our current
             // gap threshold assumed. Widen it to the OBSERVED reordering
             // extent (RACK-style adaptation) so it converges in one or two
@@ -261,6 +268,9 @@ public class PeerConnection {
     // Packets marked as suspected lost (for accurate loss tracking):
     // packet number -> its tracked seq, for measuring reordering extent.
     private final Map<Long, Long> suspectedLostPacketNumbers = new ConcurrentHashMap<>();
+    // Removed suspected-lost packets whose loss was counted toward the loss
+    // rate: packet number -> size, so a late ACK can take it off again.
+    private final Map<Long, Integer> lossCountedBytes = new ConcurrentHashMap<>();
 
     // Loss detection configuration
     // Time-based threshold multiplier (RFC 9002 recommends 9/8 = 1.125, but we use more conservative value)
@@ -356,6 +366,16 @@ public class PeerConnection {
 
             if (lostByGap || lostByTime) {
                 lost.add(packet);
+                // Count a GAP-detected loss toward the recent loss rate now,
+                // not when the packet is retransmitted: retransmission is
+                // budgeted per cycle, and under heavy loss (a policer) the
+                // backlog made the measured rate lag far below the real one.
+                // Timeout-only losses are not counted (jitter spikes expire
+                // whole flights spuriously); a late ACK takes a counted loss
+                // off again (onSpuriousLoss).
+                if (lostByGap && packet.markLossCounted()) {
+                    congestionControl.onLossDetected(packet.size);
+                }
                 if (lostByGap) {
                     gapLoss = true;
                 }
@@ -393,6 +413,9 @@ public class PeerConnection {
             
             suspectedLostCount++;
             suspectedLostPacketNumbers.put(packetNumber, removed.getTrackedSeq());
+            if (removed.isLossCounted()) {
+                lossCountedBytes.put(packetNumber, removed.size);
+            }
             trimSuspectedLost();
             if (removed.getRetransmitCount() >= 3) {
                 confirmedLostCount++;
@@ -416,6 +439,7 @@ public class PeerConnection {
         int drop = oldest.size() - MAX_SUSPECTED_LOST * 3 / 4;
         for (int i = 0; i < drop && i < oldest.size(); i++) {
             suspectedLostPacketNumbers.remove(oldest.get(i));
+            lossCountedBytes.remove(oldest.get(i));
         }
     }
 
@@ -734,14 +758,21 @@ public class PeerConnection {
     }
 
     /**
-     * Throttled loss signal. Returns true if loss was signaled (at most once per second).
+     * Throttled loss signal: the window is cut at most once per second.
+     * Only an actual cut starts the throttle -- a loss taken for random
+     * (no cut) must not hide a real congestion loss that follows it.
+     *
+     * @return true if the window was cut
      */
     public boolean trySignalLoss() {
         long now = System.currentTimeMillis();
         if (now - lastLossSignalTime > 1000) {
-            lastLossSignalTime = now;
-            congestionControl.onLoss();
-            return true;
+            // No RTT sample yet: minRtt 0 = unknown, so the loss counts as congestion.
+            long minRtt = rttEstimator.hasSample() ? rttEstimator.getMinRtt() : 0;
+            if (congestionControl.onLoss(rttEstimator.getSmoothedRtt(), minRtt)) {
+                lastLossSignalTime = now;
+                return true;
+            }
         }
         return false;
     }

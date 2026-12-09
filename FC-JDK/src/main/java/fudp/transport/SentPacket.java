@@ -18,6 +18,9 @@ public class SentPacket {
     // PeerConnection.recordSentPacket). Gap-based loss detection counts in
     // this space, not in packet numbers, which untracked packets also use.
     private long trackedSeq;
+    // Counted toward the congestion controller's recent loss rate (once per
+    // packet, when its loss is first detected).
+    private boolean lossCounted;
 
     public SentPacket(long packetNumber, List<Frame> frames, int size, boolean ackEliciting) {
         this.packetNumber = packetNumber;
@@ -33,4 +36,11 @@ public class SentPacket {
     public void incrementRetransmitCount() { retransmitCount++; }
     public long getTrackedSeq() { return trackedSeq; }
     public void setTrackedSeq(long trackedSeq) { this.trackedSeq = trackedSeq; }
+    public boolean isLossCounted() { return lossCounted; }
+    /** Marks the packet's loss as counted; returns false if it already was. */
+    public boolean markLossCounted() {
+        if (lossCounted) return false;
+        lossCounted = true;
+        return true;
+    }
 }
