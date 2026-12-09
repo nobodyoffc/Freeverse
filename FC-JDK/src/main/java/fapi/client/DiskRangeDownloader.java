@@ -180,6 +180,14 @@ public final class DiskRangeDownloader {
 
     private DiskItem downloadLocked(String did, File outputFile, File partFile, LongConsumer progress,
                                     PieceFetcher fetcher) throws Exception {
+        // Two requests for the same file (two taps, or a thumbnail and the viewer) meet at
+        // the lock: the second waits, then finds the first one's finished file. Only a file
+        // already here is hashed, so a normal download costs nothing extra.
+        if (outputFile.exists() && outputFile.length() > 0 && matchesDid(outputFile, did)) {
+            long have = outputFile.length();
+            log.info("{}: already downloaded ({} bytes), by a download that held the lock before this one", did, have);
+            return new DiskItem(did, null, null, have);
+        }
         File dir = partFile.getParentFile();
         if (dir != null) //noinspection ResultOfMethodCallIgnored
             dir.mkdirs();

@@ -167,6 +167,7 @@ public class DiskRangeDownloaderTest {
         assertEquals(2000, part.length());
 
         for (boolean reportSize : new boolean[]{true, false}) {
+            Files.deleteIfExists(out.toPath()); // not the file from the round before
             Files.write(part.toPath(), Arrays.copyOf(content, 2000));
             FakeServer old = new FakeServer(content);
             old.ranged = false;
@@ -313,6 +314,7 @@ public class DiskRangeDownloaderTest {
         int before = DiskRangeDownloader.activeLocks();
         assertNotNull(downloader().download(ownDid, out, ownPart, null, new FakeServer(own)));
         assertEquals(before, DiskRangeDownloader.activeLocks(), "after a success");
+        Files.delete(out.toPath()); // not already downloaded, so the failing server is asked
         FakeServer failing = new FakeServer(own);
         failing.failures.add(new int[]{0, 402});
         assertNull(downloader().download(ownDid, out, ownPart, null, failing));
@@ -447,5 +449,60 @@ public class DiskRangeDownloaderTest {
         assertEquals(8000, d.nextPieceBytes(8000, 8000, 1), "never past the cap");
         assertEquals(1000, d.nextPieceBytes(8000, 8000, 1_000_000), "never under the floor");
         assertEquals(3000, d.nextPieceBytes(4000, 3000, 4000), "what the last speed carries in 4 s");
+    }
+
+    // ---- a file already downloaded ----
+
+    @Test
+    void anAlreadyDownloadedFileIsNotDownloadedAgain() throws Exception {
+        Files.write(out.toPath(), content);
+        FakeServer server = new FakeServer(content);
+        DiskItem item = downloader().download(did, out, part, null, server);
+        assertNotNull(item);
+        assertEquals(4500L, item.getSize());
+        assertTrue(server.calls.isEmpty(), "nothing fetched");
+        assertArrayEquals(content, Files.readAllBytes(out.toPath()));
+    }
+
+    @Test
+    void anotherFileAtTheOutputPathIsReplaced() throws Exception {
+        Files.write(out.toPath(), new byte[]{1, 2, 3});
+        FakeServer server = new FakeServer(content);
+        assertNotNull(downloader().download(did, out, part, null, server));
+        assertEquals(5, server.calls.size());
+        assertArrayEquals(content, Files.readAllBytes(out.toPath()));
+    }
+
+    @Test
+    void aSecondRequestWaitingAtTheLockFindsTheFinishedFile() throws Exception {
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        FakeServer server = new FakeServer(content) {
+            @Override
+            public DiskRangeDownloader.Piece fetch(long offset, long length,
+                                                   java.util.function.LongConsumer progress) throws Exception {
+                if (n.get() == 0) { // hold the first piece until the second request waits
+                    entered.countDown();
+                    assertTrue(release.await(10, java.util.concurrent.TimeUnit.SECONDS));
+                }
+                return super.fetch(offset, length, progress);
+            }
+        };
+        DiskItem[] results = new DiskItem[2];
+        Thread first = new Thread(() -> results[0] = downloader().download(did, out, part, null, server));
+        Thread second = new Thread(() -> results[1] = downloader().download(did, out, part, null, server));
+        first.start();
+        assertTrue(entered.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        second.start();
+        long deadline = System.currentTimeMillis() + 5000;
+        while (second.getState() != Thread.State.BLOCKED && System.currentTimeMillis() < deadline) Thread.sleep(5);
+        assertEquals(Thread.State.BLOCKED, second.getState(), "the second request waits at the lock");
+        release.countDown();
+        first.join(10_000);
+        second.join(10_000);
+        assertNotNull(results[0]);
+        assertNotNull(results[1]);
+        assertEquals(5, server.calls.size(), "the file was downloaded once, not twice");
+        assertArrayEquals(content, Files.readAllBytes(out.toPath()));
     }
 }
