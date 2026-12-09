@@ -284,7 +284,7 @@ The following rules keep retirement sound:
 
 ### STOP_SENDING
 
-A receiver that retires a remote stream on abandonment (Stream Retirement, rule 5) asks the sender to stop sending it:
+A receiver that retires a remote stream on abandonment (Stream Retirement, rule 5), or drops a response nobody waits for any more (FUDP6, Request Timeout), asks the sender to stop sending it:
 
 ```
 STOP_SENDING Frame {
@@ -298,6 +298,7 @@ STOP_SENDING Frame {
 |---|---|---|
 |1|STALLED|The stream made no in-order progress for the stall period.|
 |2|TOO_LARGE|The receiver cannot hold the stream: its out-of-order buffer cap or its message size limit was exceeded.|
+|3|CANCELLED|Nobody waits for the stream any more: it carries the response to a request the receiver has given up (timed out or cancelled; FUDP6, Request Timeout).|
 
 Other values are reserved; a sender MUST treat an unknown code like any other.
 
@@ -355,6 +356,7 @@ Upon detecting a stream state error, an implementation SHOULD close the connecti
 |1 (rev)|2026-07-17|Clarified in Data Reassembly that the message-assembly layer above stream reassembly SHOULD bound its in-memory footprint independently of the maximum message size (spilling large messages to backing storage), cross-referencing FUDP6 §Receive-Side Memory Management. Delivery ordering/gap-free contract unchanged.|
 |1 (rev)|2026-12-08|Added the out-of-order buffer cap (receiver resource limit, reference 64 MB) and Retire on abandonment: a stream over the cap, or with no in-order progress for a stall period counted only while the connection receives packets, is retired, its buffers freed, and its pending request failed — the connection is kept (previously the cap closed the whole connection and stalled streams were held until it closed). Wire format unchanged. Discovered via an out-of-memory crash on a mobile receiver downloading a large file over a very lossy network: the sender abandoned a lost packet, and the rest of the file piled up in the out-of-order buffer of a stream that was never released, once per retry.|
 |1 (rev)|2026-12-08|Added [STOP_SENDING](#stop_sending) (frame type `0x11`): a receiver that drops a stream unfinished — stalled, or too large to hold — asks the sender to stop, again on each later frame for it, at most one packet per connection per second. It is never sent for a stream that completed, travels alone in a packet, is not ack-eliciting and is never retransmitted. The sender treats the stream as abandoned (FUDP3 §4.3) without sending ERROR 2003, and fails its own request if the stream carried one. Exempt from FUDP1's capability rule because an older peer loses only that packet. Previously the sender kept sending, and retransmitting, a dropped stream for minutes, competing with the user's retry on the same weak link.|
+|1 (rev)|2026-12-09|STOP_SENDING error code 3 (CANCELLED): a response to a request the receiver has given up is dropped and stopped (FUDP6).|
 
 ## Related Protocols
 

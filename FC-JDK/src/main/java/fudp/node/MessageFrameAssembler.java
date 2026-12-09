@@ -85,6 +85,16 @@ public class MessageFrameAssembler {
     // span all 64 bits, so test headerType, never the id): lets a dropped response
     // stream fail the request it answers.
     private int headerType = -1;
+    // Whether FudpNode has checked that a request still waits for this RESPONSE/ERROR.
+    private boolean waiterChecked;
+
+    public boolean isWaiterChecked() {
+        return waiterChecked;
+    }
+
+    public void setWaiterChecked(boolean waiterChecked) {
+        this.waiterChecked = waiterChecked;
+    }
     private long headerMessageId = -1;
 
     public MessageFrameAssembler() {

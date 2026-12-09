@@ -201,7 +201,7 @@ public class MessageHandler {
 
         CompletableFuture<ResponseMessage> future = pendingRequests.remove(error.getMessageId());
         if (future != null) {
-            RuntimeException exception = new RuntimeException(
+            RuntimeException exception = new PeerErrorException(errorCode,
                 String.format("Error %d: %s", errorCode, errorMessage)
             );
             future.completeExceptionally(exception);
@@ -245,6 +245,11 @@ public class MessageHandler {
         pendingRequests.put(messageId, future);
         log.debug("[MessageHandler] Registered pending request (messageId={}, totalPending={})",
                 messageId, pendingRequests.size());
+    }
+
+    /** @return true if a request with this message ID is still waiting for its response */
+    public boolean hasPendingRequest(long messageId) {
+        return pendingRequests.containsKey(messageId);
     }
 
     /**

@@ -248,7 +248,7 @@ A client MAY ask for part of a file, so that it can download a large file in pie
 - The client MUST verify the assembled file against the DID (§5.1) before using it, and MUST discard it on a mismatch. Because the DID is the content's hash, pieces may come from different servers holding the same DID.
 - **Servers without range support** ignore the two parameters and send the whole file. A client detects this without ambiguity: past offset 0, a correct ranged reply is always shorter than the file, so a reply exactly the file's size (or one whose metadata has no `size`) is the whole file and replaces any partial data.
 
-The reference clients (FC-JDK and FC-AJDK `FapiClient.diskGet` with a part file) request 1 MiB pieces, append them to a partial file named by the DID, retry a piece that times out or meets a transient server error (408, 429, 500, 502–504) up to three times, and otherwise keep the partial file for the next attempt. The Android client deletes partial files untouched for 7 days.
+The reference clients (FC-JDK and FC-AJDK `FapiClient.diskGet` with a part file) request 1 MiB pieces, append them to a partial file named by the DID, retry a piece that times out or meets a transient server error (408, 429, 500, 502–504) up to three times, and otherwise keep the partial file for the next attempt. A piece that cannot be sent because the device has no network is not retried: the request would only wait in the transport to be delivered later (FUDP6, Given-up requests). The Android client deletes partial files untouched for 7 days.
 
 **Ranged request example** (the second MiB of the file above would be `"offset": 1048576, "length": 1048576`):
 

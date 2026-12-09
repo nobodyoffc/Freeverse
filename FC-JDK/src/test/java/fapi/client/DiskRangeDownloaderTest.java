@@ -188,7 +188,7 @@ public class DiskRangeDownloaderTest {
     }
 
     @Test
-    void aPieceOfTheWrongSizeDiscardsThePart() throws Exception {
+    void aPieceOfTheWrongSizeKeepsThePiecesBeforeIt() throws Exception {
         FakeServer server = new FakeServer(content) {
             @Override
             public DiskRangeDownloader.Piece fetch(long offset, long length, java.util.function.LongConsumer p)
@@ -198,8 +198,13 @@ public class DiskRangeDownloaderTest {
         };
         DiskRangeDownloader d = downloader();
         assertNull(d.download(did, out, part, null, server));
-        assertFalse(part.exists());
         assertTrue(d.getLastError().contains("expected"), d.getLastError());
+        assertEquals(1000, part.length(), "only the bad piece is dropped");
+
+        FakeServer good = new FakeServer(content);
+        assertNotNull(downloader().download(did, out, part, null, good));
+        assertEquals(1000, good.calls.get(0)[0], "resumed after the good piece");
+        assertArrayEquals(content, Files.readAllBytes(out.toPath()));
     }
 
     @Test
@@ -215,16 +220,107 @@ public class DiskRangeDownloaderTest {
     }
 
     @Test
-    void aStalePartThatIsAlreadyCompleteIsChecked() throws Exception {
+    void aPartThatAlreadyHoldsTheWholeFileIsFinished() throws Exception {
+        // The last attempt stopped after its last piece but before the check and move.
         part.getParentFile().mkdirs();
         Files.write(part.toPath(), content);
         FakeServer server = new FakeServer(content);
-        // offset 4500 == file size: the server rejects the range, the part is discarded,
-        // and the next attempt downloads it afresh. Nothing wrong is ever used.
-        DiskItem first = downloader().download(did, out, part, null, server);
-        if (first == null) {
-            assertNotNull(downloader().download(did, out, part, null, server));
-        }
+        // offset 4500 == file size: the server rejects the range; the part is whole.
+        DiskItem meta = downloader().download(did, out, part, null, server);
+        assertNotNull(meta, "a whole part must not be thrown away");
+        assertEquals(1, server.calls.size(), "nothing downloaded again");
+        assertEquals(4500L, meta.getSize());
         assertArrayEquals(content, Files.readAllBytes(out.toPath()));
+        assertFalse(part.exists());
+    }
+
+    @Test
+    void aFullLengthPartWithWrongBytesIsDiscarded() throws Exception {
+        part.getParentFile().mkdirs();
+        byte[] wrong = content.clone();
+        wrong[10] ^= 1;
+        Files.write(part.toPath(), wrong);
+        FakeServer server = new FakeServer(content);
+        assertNull(downloader().download(did, out, part, null, server));
+        assertFalse(part.exists());
+        assertFalse(out.exists());
+        assertNotNull(downloader().download(did, out, part, null, server));
+        assertArrayEquals(content, Files.readAllBytes(out.toPath()));
+    }
+
+    @Test
+    void aRangedServerThatReportsNoSizeIsNotTakenForTheWholeFile() throws Exception {
+        FakeServer server = new FakeServer(content);
+        server.reportSize = false; // honours the range but leaves the size out
+        DiskRangeDownloader d = downloader();
+        assertNull(d.download(did, out, part, null, server));
+        assertFalse(out.exists());
+        assertTrue(d.getLastError().contains("no file size"), d.getLastError());
+        assertEquals(1, server.calls.size(), "stops instead of looping");
+    }
+
+    @Test
+    void anOldServerWithAFileOfExactlyOnePiece() throws Exception {
+        byte[] one = Arrays.copyOf(content, (int) PIECE);
+        File f = dir.resolve("one").toFile();
+        Files.write(f.toPath(), one);
+        String oneDid = Hex.toHex(Hash.sha256x2Bytes(f));
+        File onePart = dir.resolve("parts").resolve(oneDid + ".part").toFile();
+        FakeServer old = new FakeServer(one);
+        old.ranged = false;
+        old.reportSize = false;
+        assertNotNull(downloader().download(oneDid, out, onePart, null, old));
+        assertArrayEquals(one, Files.readAllBytes(out.toPath()));
+    }
+
+    @Test
+    void anInterruptStopsTheDownloadAndStaysSet() throws Exception {
+        FakeServer server = new FakeServer(content) {
+            @Override
+            public DiskRangeDownloader.Piece fetch(long offset, long length, java.util.function.LongConsumer p)
+                    throws Exception {
+                if (offset == 1000) {
+                    Thread.currentThread().interrupt(); // the caller cancels during the retry pause
+                    return new DiskRangeDownloader.Piece(408, "timeout", null, null, null);
+                }
+                return super.fetch(offset, length, p);
+            }
+        };
+        DiskRangeDownloader d = new DiskRangeDownloader(PIECE, 50);
+        try {
+            assertNull(d.download(did, out, part, null, server));
+            assertTrue(Thread.currentThread().isInterrupted(), "the interrupt must not be swallowed");
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals(1000, part.length(), "the part is kept");
+    }
+
+    @Test
+    void locksAreReleasedAfterEachDownload() throws Exception {
+        // A DID no other test uses, so a leaked lock would show in the count.
+        byte[] own = new byte[3000];
+        new Random(System.nanoTime()).nextBytes(own);
+        File f = dir.resolve("own").toFile();
+        Files.write(f.toPath(), own);
+        String ownDid = Hex.toHex(Hash.sha256x2Bytes(f));
+        File ownPart = dir.resolve("parts").resolve(ownDid + ".part").toFile();
+        int before = DiskRangeDownloader.activeLocks();
+        assertNotNull(downloader().download(ownDid, out, ownPart, null, new FakeServer(own)));
+        assertEquals(before, DiskRangeDownloader.activeLocks(), "after a success");
+        FakeServer failing = new FakeServer(own);
+        failing.failures.add(new int[]{0, 402});
+        assertNull(downloader().download(ownDid, out, ownPart, null, failing));
+        assertEquals(before, DiskRangeDownloader.activeLocks(), "after a failure");
+    }
+
+    @Test
+    void noNetworkIsNotRetried() throws Exception {
+        FakeServer server = new FakeServer(content);
+        server.failures.add(new int[]{1, DiskRangeDownloader.NETWORK_DOWN});
+        DiskRangeDownloader d = downloader();
+        assertNull(d.download(did, out, part, null, server));
+        assertEquals(2, server.calls.size(), "a request into no network only waits to be delivered later");
+        assertEquals(1000, part.length(), "the part file is kept for the next attempt");
     }
 }

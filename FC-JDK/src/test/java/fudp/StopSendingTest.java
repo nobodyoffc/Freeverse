@@ -355,4 +355,145 @@ public class StopSendingTest {
             server.node().stop();
         }
     }
+
+    /**
+     * Field trace 2026-12-08: requests sent while the network was down stayed queued in
+     * FUDP after the app gave up on them, were all delivered when it came back, and the
+     * server answered each over the same weak link. A given-up request must not be
+     * delivered later.
+     */
+    @Test
+    public void aGivenUpRequestIsNotDeliveredWhenTheNetworkReturns() throws Exception {
+        int serverPort = 19773, clientPort = 19774, proxyPort = 19775;
+        NodeBundle server = createNode(serverPort);
+        NodeBundle client = createNode(clientPort);
+        Proxy proxy = new Proxy(proxyPort, serverPort);
+        AtomicInteger served = new AtomicInteger();
+        NodeEventListener small = respondingListener(server.node(), null);
+        server.node().setEventListener(new NodeEventListener() {
+            @Override
+            public void onRequestReceived(String peerId, long connectionId, long requestId,
+                                          String serviceName, byte[] data) {
+                if ("count".equals(serviceName)) served.incrementAndGet();
+                small.onRequestReceived(peerId, connectionId, requestId, serviceName, data);
+            }
+        });
+        try {
+            server.node().start();
+            client.node().start();
+            proxy.start();
+            introduce(client, server, proxyPort);
+            assertStillWorks(client, server);
+
+            proxy.rule = (fromServer, length) -> !fromServer; // the client's network is down
+            List<CompletableFuture<ResponseMessage>> calls = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                calls.add(client.node().request(server.fid(), "count", new byte[3000]));
+            }
+            Thread.sleep(1000);
+            for (CompletableFuture<ResponseMessage> c : calls) c.cancel(false); // the app gives up
+            Thread.sleep(200);
+            proxy.rule = (fromServer, length) -> false; // the network is back
+            Thread.sleep(4000);
+            assertEquals(0, served.get(), "given-up requests were delivered after all");
+            assertStillWorks(client, server);
+        } finally {
+            proxy.stop();
+            client.node().stop();
+            server.node().stop();
+        }
+    }
+
+    /** Giving a request up while its response arrives stops the responder. */
+    @Test
+    public void givingUpARequestStopsItsResponse() throws Exception {
+        int serverPort = 19776, clientPort = 19777, proxyPort = 19778;
+        NodeBundle server = createNode(serverPort);
+        NodeBundle client = createNode(clientPort);
+        Proxy proxy = new Proxy(proxyPort, serverPort);
+        AtomicReference<Throwable> respondFailure = new AtomicReference<>();
+        CompletableFuture<Void> respondDone = new CompletableFuture<>();
+        server.node().setEventListener(bigResponder(server, respondFailure, respondDone));
+        try {
+            server.node().start();
+            client.node().start();
+            proxy.start();
+            introduce(client, server, proxyPort);
+            assertStillWorks(client, server);
+            server.node().setStreamRateCap(connectionTo(server, client).getConnectionId(), RATE_CAP_BPS);
+
+            CompletableFuture<ResponseMessage> big = client.node().request(server.fid(), "big", new byte[8]);
+            long t0 = System.currentTimeMillis();
+            while (proxy.bigFromServer.get() < 50 && System.currentTimeMillis() - t0 < 5000) Thread.sleep(20);
+            big.cancel(false);
+            respondDone.get(10, TimeUnit.SECONDS);
+            Throwable rf = respondFailure.get();
+            assertNotNull(rf, "the responder sent the whole payload: it was never told to stop");
+            assertTrue(rf.getMessage().contains("abandoned"), rf.getMessage());
+            System.out.printf("[StopSendingTest] cancelled request: responder stopped after %d of ~%d packets%n",
+                    proxy.bigFromServer.get(), FULL_PAYLOAD_PACKETS);
+            assertTrue(proxy.bigFromServer.get() < FULL_PAYLOAD_PACKETS / 2);
+            assertStillWorks(client, server);
+        } finally {
+            proxy.stop();
+            client.node().stop();
+            server.node().stop();
+        }
+    }
+
+    /**
+     * A response that starts arriving only after its request was given up is refused as
+     * soon as its header identifies it, instead of being received in full for nobody.
+     */
+    @Test
+    public void aResponseNobodyWaitsForIsStoppedAtItsHeader() throws Exception {
+        int serverPort = 19779, clientPort = 19780, proxyPort = 19781;
+        NodeBundle server = createNode(serverPort);
+        NodeBundle client = createNode(clientPort);
+        Proxy proxy = new Proxy(proxyPort, serverPort);
+        AtomicReference<Throwable> respondFailure = new AtomicReference<>();
+        CompletableFuture<Void> respondDone = new CompletableFuture<>();
+        NodeEventListener big = bigResponder(server, respondFailure, respondDone);
+        server.node().setEventListener(new NodeEventListener() {
+            @Override
+            public void onRequestReceived(String peerId, long connectionId, long requestId,
+                                          String serviceName, byte[] data) {
+                if (!"big".equals(serviceName)) {
+                    big.onRequestReceived(peerId, connectionId, requestId, serviceName, data);
+                    return;
+                }
+                new Thread(() -> {
+                    try {
+                        Thread.sleep(1500); // a slow server: the client gives up first
+                    } catch (InterruptedException ignored) {
+                    }
+                    big.onRequestReceived(peerId, connectionId, requestId, serviceName, data);
+                }).start();
+            }
+        });
+        try {
+            server.node().start();
+            client.node().start();
+            proxy.start();
+            introduce(client, server, proxyPort);
+            assertStillWorks(client, server);
+            server.node().setStreamRateCap(connectionTo(server, client).getConnectionId(), RATE_CAP_BPS);
+
+            CompletableFuture<ResponseMessage> call = client.node().request(server.fid(), "big", new byte[8]);
+            Thread.sleep(500);
+            call.cancel(false);
+            respondDone.get(15, TimeUnit.SECONDS);
+            Throwable rf = respondFailure.get();
+            assertNotNull(rf, "the response was sent in full to nobody");
+            assertTrue(rf.getMessage().contains("abandoned"), rf.getMessage());
+            System.out.printf("[StopSendingTest] unwanted response stopped after %d of ~%d packets%n",
+                    proxy.bigFromServer.get(), FULL_PAYLOAD_PACKETS);
+            assertTrue(proxy.bigFromServer.get() < FULL_PAYLOAD_PACKETS / 2);
+            assertStillWorks(client, server);
+        } finally {
+            proxy.stop();
+            client.node().stop();
+            server.node().stop();
+        }
+    }
 }

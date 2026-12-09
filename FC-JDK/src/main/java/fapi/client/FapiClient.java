@@ -70,6 +70,11 @@ public class FapiClient {
 
     private FapiResponse lastResponse;
     private Exception lastError;
+    /**
+     * The exception that ended this thread's last binary request, if any. Per thread,
+     * unlike {@code lastError}, which parallel requests on this client overwrite.
+     */
+    private static final ThreadLocal<Throwable> transportError = new ThreadLocal<>();
     private Long lastBalance;
     private Long lastBalanceSeq;
     private Long lastBalanceTimestampMillis;
@@ -144,7 +149,13 @@ public class FapiClient {
             CompletableFuture<ResponseMessage> future = fudpNode.request(servicePeerId, serviceSid, requestData);
             
             log.debug("[FapiClient] Waiting for response: api={}", fapiRequest.getApi());
-            ResponseMessage response = future.get(requestTimeoutSeconds, TimeUnit.SECONDS);
+            ResponseMessage response;
+            try {
+                response = future.get(requestTimeoutSeconds, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                future.cancel(false); // give the request up in FUDP too
+                throw e;
+            }
             log.debug("[FapiClient] Response received: api={}, status={}, dataLen={}",
                     fapiRequest.getApi(), response.getStatusCode(),
                     response.getData() != null ? response.getData().length : 0);
@@ -344,6 +355,7 @@ public class FapiClient {
                 return new UnifiedResponse(errorResp, null);
             }
             this.lastError = e;
+            transportError.set(e);
             FapiResponse errorResp = buildErrorResponse(500, e.getMessage());
             this.lastResponse = errorResp;
             log.error("Error sending FAPI request with binary data: api={}",
@@ -367,6 +379,9 @@ public class FapiClient {
                 return future.get(1, TimeUnit.SECONDS);
             } catch (TimeoutException e) {
                 if (System.currentTimeMillis() - lastActivityMs.get() >= idleMs) {
+                    // Give the request up in FUDP too: stop delivering it and stop
+                    // receiving its response (FudpNode.onRequestGivenUp).
+                    future.cancel(false);
                     throw e;
                 }
             }
@@ -1355,6 +1370,19 @@ public class FapiClient {
         return meta;
     }
 
+    /** Whether a failed request never left this device for lack of a network. */
+    private static boolean isNetworkDown(Throwable t) {
+        for (int depth = 0; t != null && depth < 8; t = t.getCause(), depth++) {
+            if (t instanceof java.net.PortUnreachableException) return false; // the server is down, not us
+            if (t instanceof java.net.SocketException
+                    || t instanceof java.nio.channels.UnresolvedAddressException
+                    || t instanceof java.net.UnknownHostException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** One ranged disk.get, written to a temp file beside {@code partFile}. */
     private DiskRangeDownloader.Piece fetchDiskPiece(String did, long offset, long length,
             java.io.File partFile, LongConsumer progress) throws IOException {
@@ -1363,12 +1391,22 @@ public class FapiClient {
         params.put("offset", offset);
         params.put("length", length);
         FapiRequest fapiRequest = FapiRequest.operation("disk.get", params);
-        UnifiedResponse unified = requestWithBinaryData(fapiRequest, null, requestTimeoutSeconds, null, progress);
+        transportError.remove();
+        UnifiedResponse unified;
+        Throwable failure;
+        try {
+            unified = requestWithBinaryData(fapiRequest, null, requestTimeoutSeconds, null, progress);
+        } finally {
+            failure = transportError.get();
+            transportError.remove();
+        }
         if (unified == null || unified.response() == null) {
-            return new DiskRangeDownloader.Piece(500, "No response from server", null, null, null);
+            return new DiskRangeDownloader.Piece(isNetworkDown(failure) ? DiskRangeDownloader.NETWORK_DOWN : 500,
+                    "No response from server", null, null, null);
         }
         FapiResponse response = unified.response();
         int code = response.getCode() != null ? response.getCode() : 0;
+        if (code == 500 && isNetworkDown(failure)) code = DiskRangeDownloader.NETWORK_DOWN;
         if (code != 0) {
             return new DiskRangeDownloader.Piece(code, response.getMessage(), null, null, response.getCharged());
         }

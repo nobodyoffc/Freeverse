@@ -187,6 +187,9 @@ public class SendAbandonTest {
                             "a partial RESPONSE is still held at the client");
                 }
             }
+            // ... without STOP_SENDING: the responder has stopped already, and said so.
+            assertEquals(0, client.node().getProtocol().getStopSendingSent(),
+                    "STOP_SENDING sent for a response the responder had abandoned itself");
 
             // The connection still works.
             proxy.armed = false;

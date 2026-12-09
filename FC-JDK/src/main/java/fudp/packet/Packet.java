@@ -194,7 +194,7 @@ public class Packet {
     }
 
     /**
-     * Check if the packet carries at least one DATAGRAM frame
+     * Check if the packet carries at least one STOP_SENDING frame
      */
     public boolean hasStopSending() {
         for (Frame frame : frames) {
@@ -205,6 +205,9 @@ public class Packet {
         return false;
     }
 
+    /**
+     * Check if the packet carries at least one DATAGRAM frame
+     */
     public boolean hasDatagram() {
         for (Frame frame : frames) {
             if (frame.getType() == FrameType.DATAGRAM) {

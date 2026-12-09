@@ -23,6 +23,8 @@ public class StopSendingFrame extends Frame {
     public static final long ERROR_STALLED = 1;
     /** The receiver could not hold the stream's data (buffer or message size limit). */
     public static final long ERROR_TOO_LARGE = 2;
+    /** Nobody waits for the stream any more (its request was given up: timed out or cancelled). */
+    public static final long ERROR_CANCELLED = 3;
 
     private long streamId;
     private long errorCode;

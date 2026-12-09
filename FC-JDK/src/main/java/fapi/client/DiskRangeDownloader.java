@@ -39,11 +39,29 @@ public final class DiskRangeDownloader {
     public static final long PIECE_BYTES = 1024L * 1024;
     /** Tries per piece for timeouts and network errors before giving up (the .part is kept). */
     public static final int PIECE_ATTEMPTS = 3;
+    /**
+     * The piece could not be sent at all: this device has no usable network. Not
+     * retried — a request fired into no network only waits to be delivered later,
+     * when nobody wants its answer. The part file is kept for the next attempt.
+     */
+    public static final int NETWORK_DOWN = 599;
     /** Response codes worth retrying: timeouts, overload, transport failures. */
     private static final Set<Integer> RETRYABLE = Set.of(408, 429, 500, 502, 503, 504);
 
-    /** One download of a given DID at a time in this process: they would share its .part file. */
-    private static final ConcurrentHashMap<String, Object> LOCKS = new ConcurrentHashMap<>();
+    /**
+     * One download of a given DID at a time in this process: they would share its .part
+     * file. An entry lives only while some download of its DID runs or waits.
+     */
+    private static final ConcurrentHashMap<String, DidLock> LOCKS = new ConcurrentHashMap<>();
+
+    private static final class DidLock {
+        int users; // guarded by LOCKS.compute on its key
+    }
+
+    /** Number of DIDs with a download running or waiting (for tests). */
+    static int activeLocks() {
+        return LOCKS.size();
+    }
 
     /** The result of fetching one range. */
     public static final class Piece {
@@ -104,15 +122,29 @@ public final class DiskRangeDownloader {
         lastError = null;
         meta = null;
         charged = 0;
-        Object lock = LOCKS.computeIfAbsent(did.toLowerCase(), k -> new Object());
-        synchronized (lock) {
-            try {
-                return downloadLocked(did, outputFile, partFile, progress, fetcher);
-            } catch (Exception e) {
-                lastError = "Download failed: " + e.getMessage();
-                log.warn("{}: {}", did, lastError);
-                return null;
+        String key = did.toLowerCase();
+        DidLock lock = LOCKS.compute(key, (k, l) -> {
+            if (l == null) l = new DidLock();
+            l.users++;
+            return l;
+        });
+        try {
+            synchronized (lock) {
+                try {
+                    return downloadLocked(did, outputFile, partFile, progress, fetcher);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt(); // the caller is cancelling: let it see that
+                    lastError = "Download interrupted";
+                    log.warn("{}: {}; the next download resumes from the part file", did, lastError);
+                    return null;
+                } catch (Exception e) {
+                    lastError = "Download failed: " + e.getMessage();
+                    log.warn("{}: {}", did, lastError);
+                    return null;
+                }
             }
+        } finally {
+            LOCKS.compute(key, (k, l) -> l == null || --l.users <= 0 ? null : l);
         }
     }
 
@@ -145,8 +177,15 @@ public final class DiskRangeDownloader {
                 String msg = piece == null ? "no response" : piece.message;
                 deleteQuietly(piece != null ? piece.data : null);
                 if (code == 400 && offset > 0) {
-                    // The server rejects the range itself (e.g. offset past its file):
-                    // our part file cannot be right for it. Start over next time.
+                    // The server rejects the range itself: the offset is at or past the
+                    // end of its file. If the part already holds the whole file (the last
+                    // attempt stopped after its last piece but before the check), finish
+                    // it. Otherwise our part file cannot be right: start over next time.
+                    if (matchesDid(partFile, did)) {
+                        log.info("{}: the part file already holds the whole file", did);
+                        if (meta == null) meta = new DiskItem(did, null, null, offset);
+                        return finish(did, partFile, outputFile, offset, resumedFrom);
+                    }
                     discard(partFile, did, "server rejected range at " + offset + ": " + msg);
                     return null;
                 }
@@ -167,19 +206,37 @@ public final class DiskRangeDownloader {
             long received = piece.data != null && piece.data.exists() ? piece.data.length() : 0;
             Long size = piece.meta != null ? piece.meta.getSize() : null;
 
+            if (size == null) {
+                // A server that reports no size predates ranges and sent the whole file,
+                // which replaces whatever the part file held. Before the size is known we
+                // always ask for a whole piece, and a ranged server sends exactly that: a
+                // reply of another length can only be the whole file. One of exactly a
+                // piece's length is the whole file only if it hashes to the DID.
+                if (received == want && !matchesDid(piece.data, did)) {
+                    deleteQuietly(piece.data);
+                    lastError = "the server reported no file size for piece at " + offset;
+                    log.warn("{}: {}; stopped, keeping {} bytes", did, lastError, offset);
+                    return null;
+                }
+                move(piece.data, partFile);
+                total = received;
+                continue;
+            }
             // A reply as long as the file is the whole file: an old server that ignored
             // the range, or a file that fits in one piece. (A ranged reply past byte 0 is
-            // always shorter.) A server that reports no size predates ranges. Either way
-            // the reply replaces whatever the part file held.
-            if (size == null || received == size) {
+            // always shorter.) It replaces whatever the part file held.
+            if (received == size) {
                 move(piece.data, partFile);
                 total = received;
                 continue;
             }
             long expected = Math.min(want, size - offset);
             if (received != expected) {
+                // Drop only this piece: the bytes already held are checked against the
+                // DID at the end anyway.
                 deleteQuietly(piece.data);
-                discard(partFile, did, "piece at " + offset + " is " + received + " bytes, expected " + expected);
+                lastError = "piece at " + offset + " is " + received + " bytes, expected " + expected;
+                log.warn("{}: {}; stopped, keeping {} bytes", did, lastError, offset);
                 return null;
             }
             append(piece.data, partFile);
@@ -187,6 +244,12 @@ public final class DiskRangeDownloader {
             total = size;
         }
 
+        return finish(did, partFile, outputFile, total, resumedFrom);
+    }
+
+    /** Check the whole part file against the DID and make it the output. */
+    private DiskItem finish(String did, File partFile, File outputFile, long total, long resumedFrom)
+            throws IOException {
         String got = Hex.toHex(Hash.sha256x2Bytes(partFile));
         if (!did.equalsIgnoreCase(got)) {
             discard(partFile, did, "content hash " + got + " does not match");
@@ -195,6 +258,10 @@ public final class DiskRangeDownloader {
         move(partFile, outputFile);
         log.info("{}: complete, {} bytes ({} resumed)", did, total, resumedFrom);
         return meta;
+    }
+
+    private static boolean matchesDid(File f, String did) throws IOException {
+        return f != null && f.exists() && did.equalsIgnoreCase(Hex.toHex(Hash.sha256x2Bytes(f)));
     }
 
     private void discard(File partFile, String did, String why) {
