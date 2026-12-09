@@ -248,7 +248,7 @@ A client MAY ask for part of a file, so that it can download a large file in pie
 - The client MUST verify the assembled file against the DID (§5.1) before using it, and MUST discard it on a mismatch. Because the DID is the content's hash, pieces may come from different servers holding the same DID.
 - **Servers without range support** ignore the two parameters and send the whole file. A client detects this without ambiguity: past offset 0, a correct ranged reply is always shorter than the file, so a reply exactly the file's size (or one whose metadata has no `size`) is the whole file and replaces any partial data.
 
-The reference clients (FC-JDK and FC-AJDK `FapiClient.diskGet` with a part file) request 1 MiB pieces, append them to a partial file named by the DID, retry a piece that times out or meets a transient server error (408, 429, 500, 502–504) up to three times, and otherwise keep the partial file for the next attempt. A piece that cannot be sent because the device has no network is not retried: the request would only wait in the transport to be delivered later (FUDP6, Given-up requests). The Android client deletes partial files untouched for 7 days.
+The reference clients (FC-JDK and FC-AJDK `FapiClient.diskGet` with a part file, and the Swift `DiskService.get`) request a 1 MiB first piece, then size each piece to take about 4 s at the speed of the one before (at most doubling per piece, between 1 and 8 MiB, and back to 1 MiB after a failed piece), append them to a partial file named by the DID, retry a piece that times out or meets a transient server error (408, 429, 500, 502–504) up to three times, and otherwise keep the partial file for the next attempt. A piece that cannot be sent because the device has no network is not retried: the request would only wait in the transport to be delivered later (FUDP6, Given-up requests). The Android client deletes partial files untouched for 7 days.
 
 **Ranged request example** (the second MiB of the file above would be `"offset": 1048576, "length": 1048576`):
 
@@ -414,6 +414,7 @@ This is version 1 of the DISK component specification. Future versions MAY intro
 |Ver|Date|Changes|
 |---|---|---|
 |1 (rev)|2026-12-08|`disk.get` accepts an optional byte range (`offset`, `length`) and always reports the whole file's size in `size`, so clients can download in pieces and resume after an interruption ([Ranged retrieval](#ranged-retrieval)). Servers without it send the whole file, which clients detect. Previously a download that broke off on a bad network had to start again from byte 0, and was charged again in full.|
+|1 (rev)|2026-12-09|Reference clients size ranged pieces to the link (1–8 MiB, about 4 s each) instead of a fixed 1 MiB: on a fast link a round trip of idle time between pieces had taken about half of each piece. Client behaviour only; the wire format is unchanged.|
 
 Version increments follow the FAPI versioning rules. Non-breaking additions (new optional fields, new methods) MAY be introduced within the same version. Breaking changes to existing method signatures or semantics REQUIRE a new version number.
 
