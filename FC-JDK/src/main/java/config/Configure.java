@@ -859,7 +859,11 @@ public ApiProvider chooseApiProviderOrAdd(Map<String, ApiProvider> apiProviderMa
         Configure configure = null;
         char[] password = Inputer.inputPassword(br, "Input your password:");
         while (true) {
-            if(password==null)continue;
+            if (password == null) {
+                // End of input on the console: nothing more can be read.
+                System.exit(0);
+                return null;
+            }
             passwordBytes = BytesUtils.utf8CharArrayToByteArray(password);
             passwordName = makePasswordHashName(passwordBytes);
             configure = configureMap.get(passwordName);
@@ -870,16 +874,15 @@ public ApiProvider chooseApiProviderOrAdd(Map<String, ApiProvider> apiProviderMa
                 configure.setPasswordName(passwordName);
                 break;
             }
-            String input = Inputer.inputString(br, "Password wrong. Try again. 'c' to create new one. 'q' to quit:");
-            if (input.equals("c")) {
+            // Read the retry through the console too, so the password is not echoed.
+            password = Inputer.inputPassword(br, "Password wrong. Try again. 'c' to create new one. 'q' to quit:");
+            if (password != null && Arrays.equals(password, new char[]{'c'})) {
                 passwordBytes = Inputer.resetNewPassword(br);
                 configure = creatNewConfigure(passwordBytes);
                 break;
-            } else if (input.equals("q")) {
+            } else if (password != null && Arrays.equals(password, new char[]{'q'})) {
                 System.exit(0);
                 return null;
-            }else {
-                password = input.toCharArray();
             }
         }
         return configure;
@@ -919,20 +922,19 @@ public ApiProvider chooseApiProviderOrAdd(Map<String, ApiProvider> apiProviderMa
 
     public boolean verifyPassword(String passwordHash,BufferedReader br) {
         byte[] passwordBytes;
+        String ask = "Input your password:";
         while (true) {
-            char[] password = Inputer.inputPassword(br, "Input your password:");
-            if(password!=null) {
-                passwordBytes = BytesUtils.utf8CharArrayToByteArray(password);
-                byte[] newHash = Hash.sha256x2(passwordBytes);
-                String newHashHex = Hex.toHex(newHash);
-                if(passwordHash.equals(newHashHex))return true;
-            }
-
-            String input = Inputer.inputString(br, "Password wrong. Try again. 'q' to quit:");
-            if (input == null || input.equals("q")) {
+            // The retry is read through the console too, so the password is not echoed.
+            char[] password = Inputer.inputPassword(br, ask);
+            if (password == null || Arrays.equals(password, new char[]{'q'})) {
                 System.exit(0);
                 return false;
             }
+            passwordBytes = BytesUtils.utf8CharArrayToByteArray(password);
+            byte[] newHash = Hash.sha256x2(passwordBytes);
+            String newHashHex = Hex.toHex(newHash);
+            if(passwordHash.equals(newHashHex))return true;
+            ask = "Password wrong. Try again. 'q' to quit:";
         }
     }
 

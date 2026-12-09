@@ -41,8 +41,27 @@ public class Inputer {
             throw new IllegalStateException("No console to read a password from. Run this in an interactive terminal.");
         return console.readPassword(ask);
     }
+    private static boolean warnedPasswordEcho;
+
+    /**
+     * Reads a password through the Console when there is one, so it is not echoed.
+     * Without a console (e.g. an IDE run window) it falls back to {@code br}, and the
+     * password is visible as typed. Returns null on end of input.
+     */
     public static char[] inputPassword(BufferedReader br, String ask) {
-        return inputPassword(ask);
+        if (System.console() != null || br == null) return inputPassword(ask);
+        if (!warnedPasswordEcho) {
+            System.out.println("(No console: the password will be visible as you type it.)");
+            warnedPasswordEcho = true;
+        }
+        System.out.println(ask);
+        try {
+            String line = br.readLine();
+            return line == null ? null : line.toCharArray();
+        } catch (IOException e) {
+            System.out.println("BufferedReader is wrong. Can't read.");
+            return null;
+        }
     }
 //    public static char[] inputPassword(BufferedReader br, String ask) {
 //        System.out.println(ask);
