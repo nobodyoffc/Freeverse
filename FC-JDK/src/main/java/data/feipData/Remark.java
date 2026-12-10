@@ -11,6 +11,8 @@ public class Remark extends FcObject {
 	private String onId;
 	/** The id at the top of this remark's thread: the parser fills it, it is never carved. */
 	private String rootId;
+	/** The remark's level in its thread: 1 on a work, its parent's depth + 1 on a remark. The parser fills it. */
+	private Integer depth;
 	private List<String> authors;
 	private String lang;
 	private String format;
@@ -50,6 +52,12 @@ public class Remark extends FcObject {
 	}
 	public void setRootId(String rootId) {
 		this.rootId = rootId;
+	}
+	public Integer getDepth() {
+		return depth;
+	}
+	public void setDepth(Integer depth) {
+		this.depth = depth;
 	}
 	public String getTitle() {
 		return title;

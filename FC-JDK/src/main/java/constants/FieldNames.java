@@ -87,6 +87,7 @@ public class FieldNames {
     public static final String LOGO = "logo";
     public static final String ON_ID = "onId";
     public static final String ROOT_ID = "rootId";
+    public static final String DEPTH = "depth";
     public static final String RESULT = "result";
     public static final String HAT = "hat";
     public static final String INDEX = "index";

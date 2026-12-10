@@ -586,17 +586,28 @@ public class PublishParser {
 	}
 
 	/**
-	 * The id at the top of a new remark's thread. A remark on another remark joins that
-	 * remark's thread, deleted or not; a remark on anything else starts the thread of its
-	 * onId; a remark on nothing is the top of its own thread. Chain order puts a parent in
-	 * the index before its replies, so one lookup is enough.
+	 * Places a new remark in its thread: {@code rootId}, the id at the top, and {@code depth},
+	 * its level. A remark on another remark joins that remark's thread, deleted or not, one
+	 * level below it; a remark on anything else starts the thread of its onId at depth 1; a
+	 * remark on nothing heads its own thread at depth 0. Chain order puts a parent in the index
+	 * before its replies, so one lookup is enough, and since onId is fixed at publish neither
+	 * value ever changes.
 	 */
-	private String remarkRootId(ElasticsearchClient esClient, RemarkHistory remarkHist) throws Exception {
+	private void placeRemark(ElasticsearchClient esClient, RemarkHistory remarkHist, Remark remark) throws Exception {
 		String onId = remarkHist.getOnId();
-		if (onId == null || onId.isEmpty()) return remarkHist.getRemarkId();
+		if (onId == null || onId.isEmpty()) {
+			remark.setRootId(remarkHist.getRemarkId());
+			remark.setDepth(0);
+			return;
+		}
 		Remark parent = EsUtils.getById(esClient, IndicesNames.REMARK, onId, Remark.class);
-		if (parent == null) return onId;
-		return parent.getRootId() != null ? parent.getRootId() : parent.getId();
+		if (parent == null) {
+			remark.setRootId(onId);
+			remark.setDepth(1);
+			return;
+		}
+		remark.setRootId(parent.getRootId() != null ? parent.getRootId() : parent.getId());
+		remark.setDepth((parent.getDepth() != null ? parent.getDepth() : 0) + 1);
 	}
 
 	public boolean parseRemark(ElasticsearchClient esClient, RemarkHistory remarkHist) throws Exception {
@@ -623,7 +634,7 @@ public class PublishParser {
 					remark.setSummary(remarkHist.getSummary());
 					remark.setLocas(remarkHist.getLocas());
 					remark.setOnId(remarkHist.getOnId());
-					remark.setRootId(remarkRootId(esClient, remarkHist));
+					placeRemark(esClient, remarkHist, remark);
 
 					remark.setPublisher(remarkHist.getSigner());
 
