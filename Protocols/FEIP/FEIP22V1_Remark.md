@@ -38,11 +38,11 @@ General consensus of FEIP: [FEIP0V1_FEIP](FEIP0V1_FEIP.md)
 
 ## Abstract
 
-The **Remark** protocol indexes **annotations** on-chain: metadata about a comment or note anchored to another published object via **`onDid`** (the **target** document id), plus optional **`did`** for this remark’s own body pointer. The lifecycle matches [FEIP21 Text](FEIP21V1_Text.md) / [FEIP24 Image](FEIP24V1_Image.md): **`publish`**, **`update`**, **`delete`**, **`recover`**, **`rate`**, with **`remarkId`** / **`remarkIds`**, string **`ver`**, **`publisher`**, and CDD-weighted **`tRate`** / **`tCdd`**.
+The **Remark** protocol indexes **annotations** on-chain: metadata about a comment or note anchored to another object via **`onId`** (the **target**'s id), plus an indexer-made **`rootId`** that gathers a remark and all the remarks on it into one thread, plus optional **`did`** for this remark’s own body pointer. The lifecycle matches [FEIP21 Text](FEIP21V1_Text.md) / [FEIP24 Image](FEIP24V1_Image.md): **`publish`**, **`update`**, **`delete`**, **`recover`**, **`rate`**, with **`remarkId`** / **`remarkIds`**, string **`ver`**, **`publisher`**, and CDD-weighted **`tRate`** / **`tCdd`**.
 
 ## Motivation
 
-- **Threaded discourse**: Link remarks to essays, images, sound, video, or any **`did`**-identified work.
+- **Threaded discourse**: Link remarks to essays, images, sound, video, apps, other remarks, or any file **`did`**; read a whole thread with one query on **`rootId`**.
 - **Same indexer patterns** as other **Publish** FEIPs for clients and APIs.
 
 ## Specification
@@ -55,7 +55,8 @@ The **Remark** protocol indexes **annotations** on-chain: metadata about a comme
 |`title`|Op|Title (required on **publish** / **update** in reference).|
 |`ver`|Indexer|Decimal **string**; **`1`** on **publish**; each **update** increments by `parseInt(ver)+1`.|
 |`did`|Op|Optional **DID** of the content: sha256x2 of its bytes, as defined in [FVEP11](../FVEP/FVEP11V1_Release.md). Earlier revisions let `did` be any pointer (URI, CID, DISK id); where to fetch the content now belongs in `locas`.|
-|`onDid`|Op|Optional **target** document id — the object being remarked on (same id space as other FEIP **`did`** fields).|
+|`onId`|Op (**publish** only)|Optional id of the **target**, the object being remarked on: a record id (the publish txid of a work, app, service, protocol or another remark) or a file **`did`**. Fixed at **publish**; **update** cannot change it.|
+|`rootId`|Indexer|The id at the top of the remark's thread; see [Threads](#threads). Never carved.|
 |`lang`|Op|Optional language tag.|
 |`authors`|Op|Optional author list.|
 |`format`|Op|Optional format hint.|
@@ -75,7 +76,8 @@ Lowercase: **`publish`**, **`update`**, **`delete`**, **`recover`**, **`rate`** 
 #### 1. publish
 
 - **Required:** `op`, non-empty **`title`**.
-- **Optional:** `did`, **`onDid`**, `lang`, `authors`, `format`, `summary`, `locas`. Entity **`ver`** is **`1`** in the reference.
+- **Optional:** `did`, **`onId`**, `lang`, `authors`, `format`, `summary`, `locas`. Entity **`ver`** is **`1`** in the reference.
+- The indexer sets **`rootId`** as in [Threads](#threads).
 - **`remarkId`** MUST NOT be set; **`id`** = **`remarkId`** = this **txid**.
 - **CDD:** when height exceeds **`CddCheckHeight`**, **`cdd`** MUST be non-null and **≥ `CddRequired`** (**makeRemark**).
 - Reject if document already exists.
@@ -83,7 +85,8 @@ Lowercase: **`publish`**, **`update`**, **`delete`**, **`recover`**, **`rate`** 
 #### 2. update
 
 - **Required:** **`remarkId`**, non-empty **`title`**.
-- **Optional:** `did`, **`onDid`**, `lang`, `authors`, `format`, `summary`, `locas` — reference overwrites from history (nulls may clear stored fields).
+- **Optional:** `did`, `lang`, `authors`, `format`, `summary`, `locas` — reference overwrites from history (nulls may clear stored fields).
+- **`onId`** is not an update field: an `onId` in an **update** is ignored, and the remark keeps its `onId` and `rootId`. Moving a remark would strand the remarks on it in the wrong thread.
 - Signer MUST equal **`publisher`**.
 - Remark must exist, **`deleted`** false; bump **`ver`**.
 
@@ -128,6 +131,18 @@ op removes it. Bounded in place rather than by a version bump — the
 range was always the intended one (`FeipConstants.MAX_RATE`), and the
 Construct protocols have enforced it since v1.
 
+### Threads
+
+A remark may be on another remark, so remarks form trees. The indexer stamps each remark with the **`rootId`** of its tree when it is published:
+
+1. **`onId`** absent: **`rootId`** = the remark's own **`id`**. It heads its own thread.
+2. **`onId`** names a remark in the index (deleted or not): **`rootId`** = that remark's **`rootId`**.
+3. Otherwise (a work, an app, a file `did`, or an id the index does not hold): **`rootId`** = **`onId`**.
+
+Chain order puts a remark in the index before any remark on it, so one lookup decides. Because **update** cannot change `onId`, `rootId` never changes after publish.
+
+A reader gets a whole thread with one search on **`rootId`**, and nests it by **`onId`**. The direct remarks on a target are a search on **`onId`**.
+
 ### Locations
 
 `locas` tells a reader where to download the content that `did` identifies. It uses the same notation as the `home` maps of FEIP1, FEIP2 and FEIP15 and the `locas` the apps keep on a [FVEP10 HAT](../FVEP/FVEP10V1_HAT.md).
@@ -156,7 +171,7 @@ Construct protocols have enforced it since v1.
 
 ### RemarkHistory (audit)
 
-[RemarkHistory](../../FC-JDK/src/main/java/data/feipData/RemarkHistory.java) stores block context, `signer`, `op`, `remarkId` / `remarkIds`, `onDid`, the other metadata fields, and — for **rate** — `rate`, `cdd`, and `cause` when the op supplied one.
+[RemarkHistory](../../FC-JDK/src/main/java/data/feipData/RemarkHistory.java) stores block context, `signer`, `op`, `remarkId` / `remarkIds`, `onId` (on **publish**), the other metadata fields, and — for **rate** — `rate`, `cdd`, and `cause` when the op supplied one.
 
 The `remark_history` index mapping previously declared neither **`rate`** nor **`remarkIds`**, so a rating's score was dynamic-mapped as `long` where every sibling index uses `short`, and the plural key `delete` / `recover` write was dynamic-mapped as text. Both are declared now.
 
@@ -173,7 +188,7 @@ The `remark_history` index mapping previously declared neither **`rate`** nor **
   "data": {
     "op": "publish",
     "title": "Errata for section 3",
-    "onDid": "<target_work_did>",
+    "onId": "<target record id or did>",
     "did": "<sha256x2 of the content>",
     "locas": ["(sid)<SID>", "https://example.com/<file>"],
     "summary": "Suggested correction."
@@ -237,14 +252,15 @@ The `remark_history` index mapping previously declared neither **`rate`** nor **
 |1|2026-09-06|Optional **`cause`** added to the **rate** op (free text saying why, stored on history, no effect on `tRate` / `tCdd`). Added in place rather than by a version bump: it is a new optional field, so every carve valid before this change is still valid and reads identically, and a parser that does not know `cause` simply drops it. Mirrors [FEIP16 Reputation](FEIP16V1_Reputation.md), where a rating has carried a `cause` from the start. **`remark_history`** additionally gained explicit `rate` and `cause` mappings; `rate` had never been mapped at all, so a Remark rating's score was dynamic-mapped as `long` where every sibling index uses `short`.|
 |1|2026-09-06|**`rate` is now bounded to 0–5** in the reference parser. It previously required only a non-null value, so an out-of-range score was indexed and folded into `tRate` permanently. Bounded in place: the range matches `FeipConstants.MAX_RATE`, which the Construct protocols have enforced all along.|
 |1|2026-10-09|Optional **`locas`** added to **publish** / **update** (where to download the content: `(sid)<SID>` of a DISK service, or a URL), indexed on the entity and history; see [Locations](#locations). **`did`** is now the sha256x2 of the content rather than any pointer, so fetched bytes can be checked against it. Added in place rather than by a version bump: `locas` is a new optional field, so every earlier carve is still valid, and a parser that does not know it drops it. An index built before this change needs a FEIP reparse to pick it up.|
+|1|2026-12-10|**`onDid` renamed to `onId`**: the target is usually a record id (a work's publish txid, another remark), not a file `did`. A carve that still says `onDid` has no target. **`onId` is now fixed at publish**; an **update** no longer changes it. Indexed **`rootId`** added ([Threads](#threads)) so a whole thread is one query. Changed in place rather than by a version bump because the protocol is still in testing and every index is reparsed with it.|
 
 ## Related Protocols
 
 |Protocol|Relationship|
 |---|---|
 |FEIP0|Envelope, CDD.|
-|FEIP21 Text|Parallel publish/update/delete/rate; **Remark** adds **`onDid`**.|
-|FEIP23–25|Other publish media; remarks may target their **`did`** values via **`onDid`**.|
+|FEIP21 Text|Parallel publish/update/delete/rate; **Remark** adds **`onId`** and **`rootId`**.|
+|FEIP21, FEIP23–25|Publish media; remarks target their record ids via **`onId`**.|
 |FEIP6 Master|**delete** / **recover** when signer ≠ publisher.|
 
 ## Reference Implementation

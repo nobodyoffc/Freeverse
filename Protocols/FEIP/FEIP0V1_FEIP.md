@@ -225,7 +225,7 @@ More categories can be added.
 |19| Square     |Organize| Unmanaged squares: create, join, leave, update ([FEIP19V4_Square](FEIP19V4_Square.md)) |
 |20| Token      |Finance| Deploy, issue, transfer, destroy, close ([FEIP20V1_Token](FEIP20V1_Token.md)) |
 |21| Text       |Publish| Text publications: publish, update, delete, rate ([FEIP21V1_Text](FEIP21V1_Text.md)) |
-|22| Remark     |Publish| Remarks / annotations with `onDid` ([FEIP22V1_Remark](FEIP22V1_Remark.md)) |
+|22| Remark     |Publish| Remarks / annotations with `onId`, threaded by `rootId` ([FEIP22V1_Remark](FEIP22V1_Remark.md)) |
 |23| Sound      |Publish| Sound references: publish, update, delete, rate ([FEIP23V1_Sound](FEIP23V1_Sound.md)) |
 |24| Image      |Publish| Image references: publish, update, delete, rate ([FEIP24V1_Image](FEIP24V1_Image.md)) |
 |25| Video      |Publish| Video references: publish, update, delete, rate ([FEIP25V1_Video](FEIP25V1_Video.md)) |

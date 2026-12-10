@@ -8,7 +8,9 @@ public class Remark extends FcObject {
 	private String title;
 	private String ver;
 	private String did;
-	private String onDid;
+	private String onId;
+	/** The id at the top of this remark's thread: the parser fills it, it is never carved. */
+	private String rootId;
 	private List<String> authors;
 	private String lang;
 	private String format;
@@ -37,11 +39,17 @@ public class Remark extends FcObject {
 	public void setDid(String did) {
 		this.did = did;
 	}
-	public String getOnDid() {
-		return onDid;
+	public String getOnId() {
+		return onId;
 	}
-	public void setOnDid(String onDid) {
-		this.onDid = onDid;
+	public void setOnId(String onId) {
+		this.onId = onId;
+	}
+	public String getRootId() {
+		return rootId;
+	}
+	public void setRootId(String rootId) {
+		this.rootId = rootId;
 	}
 	public String getTitle() {
 		return title;

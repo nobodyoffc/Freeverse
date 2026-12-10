@@ -21,7 +21,7 @@ public class RemarkHistory extends FcObject {
 	private String title;
 	private String ver;
 	private String did;
-	private String onDid;
+	private String onId;
 
 	private List<String> authors;
 	private String lang;
@@ -107,12 +107,12 @@ public class RemarkHistory extends FcObject {
 		this.did = did;
 	}
 
-	public String getOnDid() {
-		return onDid;
+	public String getOnId() {
+		return onId;
 	}
 
-	public void setOnDid(String onDid) {
-		this.onDid = onDid;
+	public void setOnId(String onId) {
+		this.onId = onId;
 	}
 
 	public Integer getRate() {

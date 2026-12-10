@@ -15,7 +15,7 @@ public class RemarkOpData {
 
 	private String title;
 	private String did;
-	private String onDid;
+	private String onId;
 	private String ver;
 	private List<String> authors;
 	private String lang;
@@ -60,34 +60,33 @@ public class RemarkOpData {
 	public static final Map<String, String[]> OP_FIELDS = new HashMap<>();
 
 	static {
-		OP_FIELDS.put(Op.PUBLISH.toLowerCase(), new String[]{FieldNames.TITLE, FieldNames.DID, FieldNames.ON_DID, FieldNames.LANG, FieldNames.AUTHORS, FieldNames.SUMMARY, FieldNames.LOCAS});
-		OP_FIELDS.put(Op.UPDATE.toLowerCase(), new String[]{FieldNames.REMARK_ID, FieldNames.TITLE, FieldNames.DID, FieldNames.ON_DID, FieldNames.LANG, FieldNames.AUTHORS, FieldNames.SUMMARY, FieldNames.LOCAS});
+		OP_FIELDS.put(Op.PUBLISH.toLowerCase(), new String[]{FieldNames.TITLE, FieldNames.DID, FieldNames.ON_ID, FieldNames.LANG, FieldNames.AUTHORS, FieldNames.SUMMARY, FieldNames.LOCAS});
+		OP_FIELDS.put(Op.UPDATE.toLowerCase(), new String[]{FieldNames.REMARK_ID, FieldNames.TITLE, FieldNames.DID, FieldNames.LANG, FieldNames.AUTHORS, FieldNames.SUMMARY, FieldNames.LOCAS});
 		OP_FIELDS.put(Op.DELETE.toLowerCase(), new String[]{FieldNames.REMARK_IDS});
 		OP_FIELDS.put(Op.RECOVER.toLowerCase(), new String[]{FieldNames.REMARK_IDS});
 		OP_FIELDS.put(Op.RATE.toLowerCase(), new String[]{FieldNames.REMARK_ID, FieldNames.RATE, FieldNames.CAUSE});
 	}
 
 	// Factory methods
-	public static RemarkOpData makePublish(String title, String version, String did, String onDid, String desc,
+	public static RemarkOpData makePublish(String title, String version, String did, String onId, String desc,
                                           String lang, String[] urls, String[] protocols, String[] waiters) {
 		RemarkOpData data = new RemarkOpData();
 		data.setOp(Op.PUBLISH.toLowerCase());
 		data.setTitle(title);
 		data.setDid(did);
-		data.setOnDid(onDid);
+		data.setOnId(onId);
 		data.setVer(version);
 		data.setLang(lang);
 		return data;
 	}
 
-	public static RemarkOpData makeUpdate(String remarkId, String name, String version, String did, String onDid, String desc,
+	public static RemarkOpData makeUpdate(String remarkId, String name, String version, String did, String desc,
                                          String[] langs, String[] urls, String[] protocols, String[] waiters) {
 		RemarkOpData data = new RemarkOpData();
 		data.setOp(Op.UPDATE.toLowerCase());
 		data.setRemarkId(remarkId);
 		data.setTitle(name);
 		data.setDid(did);
-		data.setOnDid(onDid);
 		data.setVer(version);
 		return data;
 	}
@@ -144,11 +143,11 @@ public class RemarkOpData {
 	public void setDid(String did) {
 		this.did = did;
 	}
-	public String getOnDid() {
-		return onDid;
+	public String getOnId() {
+		return onId;
 	}
-	public void setOnDid(String onDid) {
-		this.onDid = onDid;
+	public void setOnId(String onId) {
+		this.onId = onId;
 	}
 	public String getVer() {
 		return ver;

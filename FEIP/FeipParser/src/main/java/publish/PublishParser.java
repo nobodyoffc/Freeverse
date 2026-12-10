@@ -503,7 +503,7 @@ public class PublishParser {
 				if(remarkRaw.getFormat()!=null)remarkHist.setFormat(remarkRaw.getFormat());
 				if(remarkRaw.getSummary()!=null)remarkHist.setSummary(remarkRaw.getSummary());
 				if(remarkRaw.getLocas()!=null)remarkHist.setLocas(remarkRaw.getLocas());
-				if(remarkRaw.getOnDid()!=null)remarkHist.setOnDid(remarkRaw.getOnDid());
+				if(remarkRaw.getOnId()!=null)remarkHist.setOnId(remarkRaw.getOnId());
 
 				break;
 
@@ -527,7 +527,7 @@ public class PublishParser {
 				if(remarkRaw.getFormat()!=null)remarkHist.setFormat(remarkRaw.getFormat());
 				if(remarkRaw.getSummary()!=null)remarkHist.setSummary(remarkRaw.getSummary());
 				if(remarkRaw.getLocas()!=null)remarkHist.setLocas(remarkRaw.getLocas());
-				if(remarkRaw.getOnDid()!=null)remarkHist.setOnDid(remarkRaw.getOnDid());
+				// A remark's onId is fixed at publish: an update cannot move it, or its replies' rootId.
 
 				break;
 			case RECOVER:
@@ -585,6 +585,20 @@ public class PublishParser {
 		return remarkHist;
 	}
 
+	/**
+	 * The id at the top of a new remark's thread. A remark on another remark joins that
+	 * remark's thread, deleted or not; a remark on anything else starts the thread of its
+	 * onId; a remark on nothing is the top of its own thread. Chain order puts a parent in
+	 * the index before its replies, so one lookup is enough.
+	 */
+	private String remarkRootId(ElasticsearchClient esClient, RemarkHistory remarkHist) throws Exception {
+		String onId = remarkHist.getOnId();
+		if (onId == null || onId.isEmpty()) return remarkHist.getRemarkId();
+		Remark parent = EsUtils.getById(esClient, IndicesNames.REMARK, onId, Remark.class);
+		if (parent == null) return onId;
+		return parent.getRootId() != null ? parent.getRootId() : parent.getId();
+	}
+
 	public boolean parseRemark(ElasticsearchClient esClient, RemarkHistory remarkHist) throws Exception {
 
 		if(remarkHist==null){
@@ -608,7 +622,8 @@ public class PublishParser {
 					remark.setFormat(remarkHist.getFormat());
 					remark.setSummary(remarkHist.getSummary());
 					remark.setLocas(remarkHist.getLocas());
-					remark.setOnDid(remarkHist.getOnDid());
+					remark.setOnId(remarkHist.getOnId());
+					remark.setRootId(remarkRootId(esClient, remarkHist));
 
 					remark.setPublisher(remarkHist.getSigner());
 
@@ -659,7 +674,6 @@ public class PublishParser {
 				remark.setFormat(remarkHist.getFormat());
 				remark.setSummary(remarkHist.getSummary());
 				remark.setLocas(remarkHist.getLocas());
-				remark.setOnDid(remarkHist.getOnDid());
 
 				remark.setLastTxId(remarkHist.getId());
 				remark.setLastTime(remarkHist.getTime());
