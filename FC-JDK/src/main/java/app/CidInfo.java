@@ -25,8 +25,8 @@ public class CidInfo extends Freer {
 
     //For contact
     private String memo;
-    private Boolean seeStatement;
-    private Boolean seeWritings;
+    private Boolean follow;
+    private List<String> followMute;
     private String contactId;
     private Long addedTime;
 
@@ -175,20 +175,20 @@ public class CidInfo extends Freer {
         this.memo = memo;
     }
 
-    public Boolean getSeeStatement() {
-        return seeStatement;
+    public Boolean getFollow() {
+        return follow;
     }
 
-    public void setSeeStatement(Boolean seeStatement) {
-        this.seeStatement = seeStatement;
+    public void setFollow(Boolean follow) {
+        this.follow = follow;
     }
 
-    public Boolean getSeeWritings() {
-        return seeWritings;
+    public List<String> getFollowMute() {
+        return followMute;
     }
 
-    public void setSeeWritings(Boolean seeWritings) {
-        this.seeWritings = seeWritings;
+    public void setFollowMute(List<String> followMute) {
+        this.followMute = followMute;
     }
 
     public String getContactId() {

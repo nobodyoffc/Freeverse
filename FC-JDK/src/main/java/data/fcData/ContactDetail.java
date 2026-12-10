@@ -30,8 +30,8 @@ public class ContactDetail extends FcEntity {
 
     private Double noticeFee;
     private String memo;
-    private Boolean seeStatement;
-    private Boolean seeWritings;
+    private Boolean follow;
+    private List<String> followMute;
 
 
     private Long updateHeight;
@@ -67,8 +67,7 @@ public class ContactDetail extends FcEntity {
         map.put(FID, "");
         map.put(TITLES, new ArrayList<>().add(""));
         map.put(MEMO, "");
-        map.put(SEE_STATEMENT, true);
-        map.put(SEE_WRITINGS, true);
+        map.put(FOLLOW, true);
         return map;
     }
 
@@ -246,20 +245,20 @@ public class ContactDetail extends FcEntity {
         this.memo = memo;
     }
 
-    public Boolean getSeeStatement() {
-        return seeStatement;
+    public Boolean getFollow() {
+        return follow;
     }
 
-    public void setSeeStatement(Boolean seeStatement) {
-        this.seeStatement = seeStatement;
+    public void setFollow(Boolean follow) {
+        this.follow = follow;
     }
 
-    public Boolean getSeeWritings() {
-        return seeWritings;
+    public List<String> getFollowMute() {
+        return followMute;
     }
 
-    public void setSeeWritings(Boolean seeWritings) {
-        this.seeWritings = seeWritings;
+    public void setFollowMute(List<String> followMute) {
+        this.followMute = followMute;
     }
 
     public List<String> getTitles() {

@@ -72,8 +72,34 @@ Contact has 3 kinds of fields:
 |`pubkey`|String|Optional hex pubkey if the client stores it for convenience (may also be resolved from chain).|
 |`titles`|Array of strings|User-defined labels.|
 |`memo`|String|Free-form note.|
-|`seeStatement`|Boolean|Whether to surface statements from this contact (client convention).|
-|`seeWritings`|Boolean|Whether to surface writings (client convention).|
+|`follow`|Boolean|Whether to follow this contact's public records (see [Following](#following)). Absent means not followed.|
+|`followMute`|Array of strings|Kinds left out while `follow` is `true`. Absent or empty means none.|
+
+#### Following
+
+`follow` and `followMute` tell the owner's clients whose new records to surface in their **Following** feeds. They do not affect consensus; the parser never reads the plaintext.
+
+A kind is named by its chain index. The kinds are:
+
+|Kind|Protocol|
+|---|---|
+|`statement`|[FEIP8](FEIP8V1_Statement.md) Statement|
+|`text`|[FEIP21](FEIP21V1_Text.md) Text|
+|`image`|[FEIP24](FEIP24V1_Image.md) Image|
+|`video`|[FEIP25](FEIP25V1_Video.md) Video|
+|`sound`|[FEIP23](FEIP23V1_Sound.md) Sound|
+|`app`|[FEIP15](FEIP15V1_APP.md) App|
+|`service`|[FEIP5](FEIP5V3_Service.md) Service|
+|`protocol`|[FEIP1](FEIP1V7_Protocol.md) Protocol|
+|`code`|[FEIP2](FEIP2V7_Code.md) Code|
+
+Client rules:
+
+1. A contact is followed for kind *k* when it is active, `follow` is `true` and `followMute` does not contain *k*.
+2. `followMute` is a **negative** list: a kind added to this table later is followed by every contact with `follow` `true`, without re-encrypting it.
+3. A client MUST ignore names in `followMute` it does not know, and SHOULD keep them when it re-encrypts the contact.
+4. A new contact SHOULD default to `follow: true` with no `followMute`.
+5. **Older plaintext.** Plaintexts written before `follow` existed carry `seeStatement` and `seeWritings` (Booleans). When `follow` is absent and either is present, a client reads: `follow` = `seeStatement || seeWritings`; if `seeStatement` is not `true`, `statement` is muted; if `seeWritings` is not `true`, every other kind is muted. A client MUST NOT write `seeStatement` or `seeWritings` again.
 
 **Feilds from other protocols** :
 
@@ -254,8 +280,8 @@ Only fields that belong **inside** `cipher` (no `cid`, no `noticeFee`):
   "pubkey": "02…",
   "titles": ["friend", "dev"],
   "memo": "Met at conference",
-  "seeStatement": true,
-  "seeWritings": true
+  "follow": true,
+  "followMute": ["image", "video"]
 }
 ```
 
@@ -265,6 +291,7 @@ Only fields that belong **inside** `cipher` (no `cid`, no `noticeFee`):
 
 |Version|Date|Summary|
 |---|---|---|
+|3|2026-12-10|Revised (draft): plaintext `seeStatement` / `seeWritings` replaced by `follow` + `followMute` (negative list of kinds); reading rule for older plaintext. Plaintext only, so `ver` stays `3`.|
 |3|2026-10-07|Revised (draft): **delete** / **recover** MUST skip contacts the signer does not own (was SHOULD); `cipher` MUST be non-empty for **add** and **update**; reorg rule for update/delete/recover stated. `ver` stays `3`.|
 |3|2026-03-22|Documented specification aligned with `Feip.FeipProtocol.CONTACT` (`12`/`3`) and `PersonalParser.parseContact`.|
 |2|—|Prior on-chain usage (not documented in this repo).|

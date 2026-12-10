@@ -322,8 +322,10 @@ public class ContactManager extends Manager<Contact> {
             try {
                 detail.setTitles(Inputer.promptAndUpdate(br, "titles", contact.getTitles()));
                 detail.setMemo(Inputer.promptAndUpdate(br, "memo", contact.getMemo()));
-                detail.setSeeStatement(Inputer.promptAndUpdate(br, "seeStatement", contact.getSeeStatement()));
-                detail.setSeeWritings(Inputer.promptAndUpdate(br, "seeWritings", contact.getSeeWritings()));
+                contact.normalizeFollow();
+                detail.setFollow(Inputer.promptAndUpdate(br, "follow", contact.getFollow()));
+                if (Boolean.TRUE.equals(detail.getFollow()))
+                    detail.setFollowMute(Inputer.promptAndUpdate(br, "followMute (kinds not followed: " + String.join(",", Contact.FOLLOW_KINDS) + ")", contact.getFollowMute()));
             } catch (IOException e) {
                 System.out.println("Failed to read input: " + e.getMessage());
                 return;
@@ -339,8 +341,8 @@ public class ContactManager extends Manager<Contact> {
                 System.out.println("Updated contact " + contact.getId() + " in TX " + result + ".");
                 contact.setTitles(detail.getTitles());
                 contact.setMemo(detail.getMemo());
-                contact.setSeeStatement(detail.getSeeStatement());
-                contact.setSeeWritings(detail.getSeeWritings());
+                contact.setFollow(detail.getFollow());
+                contact.setFollowMute(detail.getFollowMute());
                 putContact(contact.getId(), contact);
             } else if (result != null) {
                 System.out.println("Failed to update contact " + contact.getId() + ": " + result);
@@ -430,8 +432,7 @@ public class ContactManager extends Manager<Contact> {
             contact.setFid(fid);
             contact.setTitles(Inputer.inputStringList(br, "Input titles:",0));
             contact.setMemo(Inputer.inputString(br, "Input memo:"));
-            contact.setSeeStatement(Inputer.askIfYes(br, "See its statements?"));
-            contact.setSeeWritings(Inputer.askIfYes(br, "See its writings?"));
+            contact.setFollow(Inputer.askIfYes(br, "Follow it (statements, works, apps, services, protocols, code)?"));
 
             if (!encryptContactDetail(contactOpData, contact)) return null;
         } else {
