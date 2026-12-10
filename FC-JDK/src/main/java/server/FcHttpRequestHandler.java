@@ -1,14 +1,10 @@
 package server;
 
 import data.apipData.*;
-import data.apipData.SignInMode;
-import data.fcData.FcSession;
 import data.fchData.*;
 import config.Settings;
 import data.feipData.Service;
 import data.feipData.ServiceType;
-import managers.Manager;
-import managers.SessionManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import utils.EsUtils;
@@ -114,61 +110,6 @@ public class FcHttpRequestHandler {
         } else {
             replier.replyOtherErrorHttp("Failed to get service info.", response);
         }
-    }
-
-    public static void doSigInPost(HttpServletRequest request, HttpServletResponse response, ReplyBody replier, Settings settings, HttpRequestChecker httpRequestChecker) {
-        try {
-
-            SessionManager sessionHandler = (SessionManager) settings.getManager(Manager.ManagerType.SESSION);
-            if (sessionHandler == null) {
-                System.out.println("Failed to get session handler.");
-                replier.replyOtherErrorHttp("Failed to get session handler.", response);
-                return;
-            }
-
-            boolean isOk = httpRequestChecker.checkRequestHttp(request, response, AuthType.ENCRYPTED);
-            if (!isOk)
-                return;
-
-            doSignIn(response, replier, httpRequestChecker, sessionHandler);
-        }catch (Exception e){
-            e.printStackTrace();
-            replier.replyOtherErrorHttp(e.toString(), response);
-        }
-    }
-
-    private static void doSignIn(HttpServletResponse response, ReplyBody replier, HttpRequestChecker httpRequestChecker, SessionManager sessionHandler) {
-        FcSession fcSession;
-        String fid = httpRequestChecker.getFid();
-
-        // Get mode from fcdsl.other
-        SignInMode mode = SignInMode.NORMAL; // default
-        if (httpRequestChecker.getRequestBody().getFcdsl() != null &&
-            httpRequestChecker.getRequestBody().getFcdsl().getOther() != null) {
-
-            String modeStr = httpRequestChecker.getRequestBody().getFcdsl().getOther().get("mode");
-            if (modeStr != null) {
-                try {
-                    mode = SignInMode.valueOf(modeStr.toUpperCase());
-                } catch (IllegalArgumentException e) {
-                    // Keep default NORMAL mode
-                }
-            }
-        }
-
-        if (sessionHandler.getSessionByUserId(fid) == null || SignInMode.REFRESH.equals(mode)) {
-            fcSession = sessionHandler.addNewSession(fid, null);
-        } else {
-            fcSession = sessionHandler.getSessionByUserId(fid);
-        }
-        if (fcSession == null) {
-            replier.replyOtherErrorHttp("Failed to get session.", response);
-            return;
-        }
-        fcSession.setKeyCipher(null);
-        fcSession.setPubkey(null);
-        fcSession.setUserId(null);
-        replier.reply0SuccessHttp(fcSession, response);
     }
 
     public static void doPingPost(HttpServletRequest request, HttpServletResponse response, AuthType authType, ReplyBody replier, HttpRequestChecker httpRequestChecker) {

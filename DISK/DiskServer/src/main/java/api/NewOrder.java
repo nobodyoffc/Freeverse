@@ -18,7 +18,7 @@ import java.io.IOException;
 
 import static data.fcData.Signature.symSign;
 
-@WebServlet(name = DiskApiNames.NEW_ORDER, value ="/"+ DiskApiNames.NEW_ORDER+ DiskApiNames.VER_1)
+@WebServlet(name = DiskApiNames.NEW_ORDER, value ="/"+ DiskApiNames.NEW_ORDER+"/"+ DiskApiNames.VER_1)
 public class NewOrder extends HttpServlet {
 
     private final Settings settings = Initiator.settings;

@@ -59,9 +59,7 @@ public class ApipApiNames {
     public static String[] cryptoAPIs;
     public static String[] endpointAPIs;
 
-    public static final String SIGN_IN = "signIn";
     public static final String PING = "ping";
-    public static final String SIGN_IN_ECC = "signInEcc";
     public static final String GENERAL = "general";
     public static final String ENTITY_BY_IDS = "entityByIds";
     public static final String ENTITY_SEARCH = "entitySearch";

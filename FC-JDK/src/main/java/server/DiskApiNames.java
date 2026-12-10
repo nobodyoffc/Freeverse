@@ -9,7 +9,6 @@ import java.util.List;
 public class DiskApiNames {
     public static final String GET_SERVICE = "getService";
     public static final String PING = "ping";
-    public static final String SIGN_IN = "signIn";
     public static String[] diskAPIs;
     public static List<String> diskApiList;
     public static final String PUT = "put";
@@ -25,7 +24,7 @@ public class DiskApiNames {
 
     static {
         diskAPIs = new String[]{
-                PUT, GET, CHECK, LIST, COPY, PASTE, PING, SIGN_IN, NEW_ORDER
+                PUT, GET, CHECK, LIST, COPY, PASTE, PING, NEW_ORDER
         };
         diskApiList = Arrays.stream(diskAPIs).toList();
     }

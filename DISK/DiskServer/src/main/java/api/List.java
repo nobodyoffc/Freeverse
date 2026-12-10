@@ -21,7 +21,7 @@ import static constants.FieldNames.DID;
 import static constants.FieldNames.SINCE;
 import static constants.Strings.DATA;
 
-@WebServlet(name = DiskApiNames.LIST, value ="/"+ DiskApiNames.LIST+ DiskApiNames.VER_1)
+@WebServlet(name = DiskApiNames.LIST, value ="/"+ DiskApiNames.LIST+"/"+ DiskApiNames.VER_1)
 public class List extends HttpServlet {
 
     private final Settings settings = Initiator.settings;
