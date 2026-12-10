@@ -7,16 +7,14 @@ import java.util.List;
 
 public enum ApipApi {
     // APIP0 - OpenAPI
-    SIGN_IN("", ApipApiNames.SIGN_IN),
     PING("", ApipApiNames.PING),
-    SIGN_IN_ECC("", ApipApiNames.SIGN_IN_ECC),
     TOTALS("", ApipApiNames.TOTALS),
     GET_SERVICE("", ApipApiNames.GET_SERVICE),
 
     // APIP1 - FCDSL
-    GENERAL("", ApipApiNames.GENERAL),
-    ENTITY_BY_IDS("", ApipApiNames.ENTITY_BY_IDS),
-    ENTITY_SEARCH("", ApipApiNames.ENTITY_SEARCH),
+    GENERAL(ApipApiNames.SN_1, ApipApiNames.GENERAL),
+    ENTITY_BY_IDS(ApipApiNames.SN_1, ApipApiNames.ENTITY_BY_IDS),
+    ENTITY_SEARCH(ApipApiNames.SN_1, ApipApiNames.ENTITY_SEARCH),
 
     // APIP2 - Blockchain
     BLOCK_BY_IDS(ApipApiNames.SN_2, ApipApiNames.BLOCK_BY_IDS),
@@ -303,9 +301,9 @@ public enum ApipApi {
 
     static {
         openAPIs = new ApipApi[]{
-                PING, GET_SERVICE, SIGN_IN, SIGN_IN_ECC, TOTALS
+                PING, GET_SERVICE, TOTALS
         };
-        fcdslAPIs = new ApipApi[]{GENERAL};
+        fcdslAPIs = new ApipApi[]{GENERAL, ENTITY_BY_IDS, ENTITY_SEARCH};
 
         blockchainAPIs = new ApipApi[]{
                 BLOCK_SEARCH, BEST_BLOCK, BLOCK_BY_IDS, BLOCK_BY_HEIGHTS,
@@ -399,7 +397,6 @@ public enum ApipApi {
 
         initApiList.add(PING);
         initApiList.add(GET_SERVICE);
-        initApiList.add(SIGN_IN);
         initApiList.add(CHAIN_INFO);
 
         initApiList.add(BROADCAST_TX);

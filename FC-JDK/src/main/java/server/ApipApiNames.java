@@ -63,6 +63,8 @@ public class ApipApiNames {
     public static final String PING = "ping";
     public static final String SIGN_IN_ECC = "signInEcc";
     public static final String GENERAL = "general";
+    public static final String ENTITY_BY_IDS = "entityByIds";
+    public static final String ENTITY_SEARCH = "entitySearch";
     public static final String TOTALS = "totals";
     public static final String BLOCK_BY_IDS = "blockByIds";
     public static final String BLOCK_SEARCH = "blockSearch";
@@ -254,9 +256,9 @@ public class ApipApiNames {
 
     static {
         openAPIs = new String[]{
-                PING, GET_SERVICE, SIGN_IN, SIGN_IN_ECC, TOTALS
+                PING, GET_SERVICE, TOTALS
         };
-        fcdslAPIs = new String[]{GENERAL};
+        fcdslAPIs = new String[]{GENERAL, ENTITY_BY_IDS, ENTITY_SEARCH};
 
         blockchainAPIs = new String[]{
                 BLOCK_SEARCH, BEST_BLOCK, BLOCK_BY_IDS, BLOCK_BY_HEIGHTS,

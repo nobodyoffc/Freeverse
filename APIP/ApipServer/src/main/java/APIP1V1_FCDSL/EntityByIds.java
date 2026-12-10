@@ -1,7 +1,6 @@
-package APIP0V1_OpenAPI;
+package APIP1V1_FCDSL;
 
 import constants.ApipApiNames;
-import data.apipData.Sort;
 import data.fcData.FcEntity;
 import data.fcData.ReplyBody;
 import initial.Initiator;
@@ -16,17 +15,16 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.util.ArrayList;
 
 import static constants.FieldNames.ID;
 
-@WebServlet(name = ApipApiNames.ENTITY_SEARCH, value = "/"+ ApipApiNames.ENTITY_SEARCH +"/"+ ApipApiNames.VER_1)
-public class EntitySearch extends HttpServlet {
+@WebServlet(name = ApipApiNames.ENTITY_BY_IDS, value = "/"+ ApipApiNames.SN_1+"/"+ ApipApiNames.ENTITY_BY_IDS +"/"+ ApipApiNames.VER_1)
+public class EntityByIds extends HttpServlet {
     private final FcHttpRequestHandler fcHttpRequestHandler;
     private final ReplyBody replier;
     private final HttpRequestChecker httpRequestChecker;
 
-    public EntitySearch() {
+    public EntityByIds() {
         config.Settings settings = Initiator.settings;
         this.replier = new ReplyBody(settings);
         this.httpRequestChecker = new HttpRequestChecker(settings, replier);
@@ -79,11 +77,14 @@ public class EntitySearch extends HttpServlet {
             return;
         }
 
-        // Set default sort (by ID)
-        ArrayList<Sort> defaultSortList = Sort.makeSortList(ID, true, null, null, null, null);
+        // Check if ids parameter is required
+        if (httpRequestChecker.getRequestBody().getFcdsl().getIds() == null) {
+            replier.replyOtherErrorHttp("The parameter 'ids' is required.", response);
+            return;
+        }
 
         // Request
-        fcHttpRequestHandler.doSearchRequest(indexName, entityClass, defaultSortList, request, response, authType);
+        fcHttpRequestHandler.doIdsRequest(indexName, entityClass, ID, request, response, authType);
     }
 
 }
