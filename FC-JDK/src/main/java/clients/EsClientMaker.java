@@ -299,7 +299,6 @@ public class EsClientMaker {
     }
 
     public void shutdownClient() throws IOException {
-        if (this.esClient != null) this.esClient.shutdown();
         if (this.transport != null) this.transport.close();
         if (this.restClient != null) this.restClient.close();
     }
