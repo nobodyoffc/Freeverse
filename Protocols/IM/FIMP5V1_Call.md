@@ -235,7 +235,7 @@ Attestation {
 **Receiver:**
 
 1. It verifies each roster entry's delegation itself (§4.1), which gives the `tPub` bound to that FID, and accepts an attestation for an `ssrc` only under the `tPub` of the participant the roster names for it.
-2. It plays frames as they arrive and keeps each played frame's digest for 5 s.
+2. It plays frames as they arrive and keeps each played frame's digest for 5 s. An attestation can arrive before some frames in its range (the relay packs frames but passes attestations on at once), so the receiver also keeps, for 5 s, the digests of an attestation's seqs it has not yet received. A frame that arrives later is checked against that digest at once: a match needs no further attestation, a mismatch counts as below.
 3. **In a meeting:**
    - a played frame whose digest does not match its attestation makes that ssrc **unverified** for the rest of the join: it stops playing it, and says that audio claimed to be from that FID could not be verified;
    - a played frame no attestation has covered within 3 s **pauses** that ssrc: none of its frames play, and their digests are kept. When an attestation arrives that matches every held digest, it resumes.
