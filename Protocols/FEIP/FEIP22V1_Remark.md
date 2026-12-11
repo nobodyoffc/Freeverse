@@ -42,7 +42,7 @@ The **Remark** protocol indexes **annotations** on-chain: metadata about a comme
 
 ## Motivation
 
-- **Threaded discourse**: Link remarks to essays, images, sound, video, apps, other remarks, or any file **`did`**; read a whole thread with one query on **`rootId`**.
+- **Threaded discourse**: Link remarks to essays, images, sound, video, apps, services, protocols, code, other remarks, or any file **`did`**; read a whole thread with one query on **`rootId`**.
 - **Same indexer patterns** as other **Publish** FEIPs for clients and APIs.
 
 ## Specification
@@ -55,9 +55,9 @@ The **Remark** protocol indexes **annotations** on-chain: metadata about a comme
 |`title`|Op|Title (required on **publish** / **update** in reference).|
 |`ver`|Indexer|Decimal **string**; **`1`** on **publish**; each **update** increments by `parseInt(ver)+1`.|
 |`did`|Op|Optional **DID** of the content: sha256x2 of its bytes, as defined in [FVEP11](../FVEP/FVEP11V1_Release.md). Earlier revisions let `did` be any pointer (URI, CID, DISK id); where to fetch the content now belongs in `locas`.|
-|`onId`|Op (**publish** only)|Optional id of the **target**, the object being remarked on: a record id (the publish txid of a work, app, service, protocol or another remark) or a file **`did`**. Fixed at **publish**; **update** cannot change it.|
+|`onId`|Op (**publish** only)|Optional id of the **target**, the object being remarked on: a record id (the publish txid of a work, app, service, protocol, code or another remark) or a file **`did`**. Fixed at **publish**; **update** cannot change it.|
 |`rootId`|Indexer|The id at the top of the remark's thread; see [Threads](#threads). Never carved.|
-|`depth`|Indexer|The remark's level in its thread: `1` on a work, its parent's `depth + 1` on a remark; see [Threads](#threads). Never carved.|
+|`depth`|Indexer|The remark's level in its thread: `1` on any target that is not a remark, its parent's `depth + 1` on a remark; see [Threads](#threads). Never carved.|
 |`lang`|Op|Optional language tag.|
 |`authors`|Op|Optional author list.|
 |`format`|Op|Optional format hint.|
@@ -138,7 +138,7 @@ A remark may be on another remark, so remarks form trees. The indexer stamps eac
 
 1. **`onId`** absent: **`rootId`** = the remark's own **`id`**, **`depth`** = `0`. It heads its own thread.
 2. **`onId`** names a remark in the index (deleted or not): **`rootId`** = that remark's **`rootId`**, **`depth`** = that remark's **`depth` + 1**.
-3. Otherwise (a work, an app, a file `did`, or an id the index does not hold): **`rootId`** = **`onId`**, **`depth`** = `1`.
+3. Otherwise (a work, an app, a service, a protocol, a code, a file `did`, or an id the index does not hold): **`rootId`** = **`onId`**, **`depth`** = `1`.
 
 Chain order puts a remark in the index before any remark on it, so one lookup decides. Because **update** cannot change `onId`, neither `rootId` nor `depth` changes after publish.
 
