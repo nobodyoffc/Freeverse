@@ -495,6 +495,35 @@ public class MeetingRelayTest {
     }
 
     @Test
+    public void theHostMayAllowARemovedMemberBack() throws Exception {
+        Keys k = keys();
+        List<Member> ms = meetingOf(k, 3);
+        Member host = ms.get(0), b = ms.get(1), c = ms.get(2);
+        control(host, k, "kick", b.fid);
+        assertTrue(notices.stream().anyMatch(n -> n.peerId().equals(host.peerId) && "roster".equals(n.json().get("type"))
+                && List.of(b.fid).equals(n.json().get("removed"))), "the host sees who was removed");
+
+        assertEquals(403, assertThrows(CallRelay.Refused.class, () -> control(c, k, "unban", b.fid)).code,
+                "only the host allows someone back");
+        assertEquals(404, assertThrows(CallRelay.Refused.class, () -> control(host, k, "unban", c.fid)).code,
+                "someone never removed");
+        notices.clear();
+        control(host, k, "unban", b.fid);
+        assertTrue(notices.stream().anyMatch(n -> n.peerId().equals(host.peerId) && "roster".equals(n.json().get("type"))
+                && List.of().equals(n.json().get("removed"))));
+
+        // Back in, from a new transport key.
+        Member again = new Member();
+        byte[] bPriv = b.fidPriv;
+        Map<String, Object> p = params("meetingId", k.meetingId, "ssrc", Integer.toUnsignedLong(again.ssrc),
+                "ts", T0 + 5, "delegation", Delegation.sign(bPriv, k.meetingId, again.tPub, T0 / 1000 + 3600).toJson(),
+                "admitSig", Hex.toHex(CallKeys.admitSig(k.authPriv, k.meetingId, again.tPub, again.ssrc, T0 + 5)));
+        Map<String, Object> joined = relay.join(again.peerId, again.connectionId, p, T0 + 5);
+        assertEquals(List.of(), joined.get("removed"));
+        assertEquals(3, relay.info(k.meetingId).get("participants"));
+    }
+
+    @Test
     public void aPinIsHeardHoweverQuietAndPinsAreFew() throws Exception {
         Keys k = keys();
         List<Member> ms = meetingOf(k, 7);

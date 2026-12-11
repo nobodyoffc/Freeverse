@@ -308,7 +308,7 @@ In a Room or Team chat (`type = ROOM` or `TEAM`, `targetId` = the entity), seale
 | `op` | From | Fields | Meaning |
 |---|---|---|---|
 | `MEETING_START` | host | `meetingId` (`"mtg_"` + 24 lowercase hex), `relay` {`url`, `pubkey`?, `sid`?}, `nonce` (32 bytes hex), `symkeyVersion`, `authPub`, `keyEpoch`, `title`?, `started` | A meeting is open: its card, with Join. |
-| `MEETING_END` | host | `meetingId`, `duration` | Closed: the card says so. |
+| `MEETING_END` | host, or the last one out | `meetingId`, `duration`, `empty`? | Closed: the card says so. With `empty: true`, only that the meeting is now empty (§8.5). |
 
 - Receivers show one card per `meetingId`, from its first `MEETING_START`.
 - **After a rekey** (§8.4) the host posts `MEETING_START` again for the same `meetingId` with the new `nonce`, `symkeyVersion`, `authPub` and `keyEpoch`. Receivers keep every key set, newest `keyEpoch` first, and join with the newest one they can derive, falling back to an older one if the relay answers 401. They take a key set from any member, since the host role can pass on; a bogus one costs a joiner only a failed attempt.
@@ -322,7 +322,10 @@ In a Room or Team chat (`type = ROOM` or `TEAM`, `targetId` = the entity), seale
 
 **Joining:** a member derives the keys from the named symkey version and joins. A member without that version asks for it the FIMP way (FIMP2 §7.4, FIMP4 §7.4).
 
-**Ending:** the host `call.control end`s the meeting and posts `MEETING_END`. A meeting whose host disappears ends when the relay closes it.
+**Ending:** the host `call.control end`s the meeting and posts `MEETING_END`. A meeting nobody ends closes on the relay once it has been empty for 60 s (FAPI16 §9), so:
+
+- A participant that leaves and sees no one else on the roster posts `MEETING_END` with `empty: true`. Someone may still come back within the 60 s, so it is a hint, even from the host (§8.5).
+- A client showing a card as running, where no `MEETING_END` arrived because the last one out crashed or went offline, asks `call.info` now and then — at most every 5 minutes per meeting, and not in a meeting's first 90 s — and closes the card if the relay says it is gone.
 
 **The host** is a relay role (FAPI16 §7), not a Room or Team role: an owner has no power in a meeting it did not start unless the host hands it over.
 
@@ -333,7 +336,7 @@ A host may meet with only some members. The entity's symkey cannot limit that, s
 | `op` | From | Fields | Meaning |
 |---|---|---|---|
 | `MEETING_INVITE` | host | `meetingId`, `entityId`, `entityType` (`ROOM` or `TEAM`), `relay`, `nonce`, `symkeyVersion` = 1, `authPub`, `key` (`K`, hex), `title`?, `started` | You are invited. |
-| `MEETING_END` | host | `meetingId`, `duration`, `entityId`, `entityType` | Closed. |
+| `MEETING_END` | host, or the last one out | `meetingId`, `duration`, `entityId`, `entityType`, `empty`? | Closed; with `empty: true`, only empty (§8.2). |
 
 - A receiver accepts an invitation only if its sender and the receiver are both members of `entityId`. It keeps `K` with its symkeys, under an entity named by the `meetingId` at version 1, and shows the card in its own copy of that chat only. It forgets `K` when the meeting ends.
 - The host invites more members during the meeting the same way.
@@ -354,8 +357,8 @@ The host never rotates the symkey itself: FIMP forbids automatic rotation (FIMP2
 Anyone holding the named symkey can read the `nonce` and `authPub`, so receivers apply FIMP's membership checks:
 
 - A `MEETING_START` whose verified sender is not a member is discarded (FIMP2 §8.4, FIMP4 §8.2).
-- A `MEETING_END` from the host who started the meeting closes its card.
-- A `MEETING_END` from any other member is a hint only: the client asks `call.info`, after the relay would have closed an empty meeting, and closes the card only if the relay says it is gone.
+- A `MEETING_END` from the host who started the meeting closes its card, unless it carries `empty: true`.
+- A `MEETING_END` from any other member, or with `empty: true`, is a hint only: the client asks `call.info`, after the relay would have closed an empty meeting, and closes the card only if the relay says it is gone.
 
 ### 8.6. Ringing
 
@@ -382,6 +385,7 @@ A ring can come no sooner than its signal is fetched, so a client SHOULD check i
 | Version | Date | Changes |
 |---|---|---|
 | 1 | 2026-09-29 | Initial specification: the `CALL` content type, 1:1 signals and records, keys, the media frame and attestations, 1:1 setup and the direct path, the codec, meetings (including chosen-people meetings, key rotation and ringing). Written from VOICE_SPEC after the Android and Mac clients interoperated. |
+| 2 | 2026-12-11 | §5.1: a frame arriving after its attestation is checked against the digests kept from it. §8.1, §8.2, §8.3, §8.5: the last one out posts `MEETING_END` with `empty: true`, a hint even from the host; a card shown as running checks `call.info` now and then. |
 
 ## 12. Related Protocols
 

@@ -214,6 +214,7 @@ Join a call and start sending and receiving.
   - `datagram` (true): the relay accepts DATAGRAM frames on this connection (FUDP7 §2.3).
   - `roster` (array): everyone in the call, as in the `roster` notice (§5).
   - `host` (string): the host FID. The joiner gets no roster notice of its own join, so it learns the host here.
+  - `removed` (array of FIDs): as in the `roster` notice (§5).
   - `keyEpoch` (number): the current key epoch.
   - `speakers` (number): see §6.3.
 - **Admission:**
@@ -273,13 +274,14 @@ The host moderates a meeting. Not available in a `p2p` call (400).
 | `mute` | The relay drops the target's frames and sends it a `muted` notice. The target MAY lift it with its own `unmute`. |
 | `lockMute` | As `mute`, but only the host can lift it. |
 | `unmute` | Lifts a mute. Allowed to the host, and to a participant for itself after a plain `mute`. |
-| `kick` | Sends the target `kicked` (`reason: host`), removes it, and bars its FID from rejoining this meeting. The host cannot kick itself (400). |
+| `kick` | Sends the target `kicked` (`reason: host`), removes it, and bars its FID from rejoining this meeting until the host allows it back with `unban`. The host cannot kick itself (400). |
+| `unban` | Allows a removed FID back: `target` is that FID, which is not in the meeting. A FID not removed is refused with 404. It rejoins with `call.join` as anyone does. |
 | `pin` | Forwards the target to everyone on top of the loudest speakers; at most 2 pins (429). |
 | `unpin` | Undoes `pin`. |
 | `handoverHost` | Makes the target the host. |
 | `end` | Sends everyone `ended` and closes the meeting at once, charging each part-minute. |
 
-- **Response** `data`: `{}`. Every action but `kick` and `end` then pushes a `roster` notice, which shows mutes (`muted`: `host` or `locked`) and the host.
+- **Response** `data`: `{}`. Every action but `kick` and `end` then pushes a `roster` notice (a `kick` pushes one as the target leaves), which shows mutes (`muted`: `host` or `locked`) and the host.
 - **Checks:** only the host (403), except a participant's own `unmute` of a plain mute; a target not in the meeting (404); an unknown action (400).
 
 A kicked participant still holds the meeting's key; only a key change stops it decrypting what follows (FIMP5 §8.4).
@@ -331,7 +333,7 @@ The relay pushes notices as FUDP NOTIFY messages with `dataType = 1`, whose payl
 
 | `type` | To | Fields | When |
 |---|---|---|---|
-| `roster` | every participant but the one whose join caused it | `host`, `roster`: array of `{fid, ssrc, routeId, delegation, keyEpoch, muted?, hand?, candidates?}` | Someone joined, left, proved a key; a mute, a hand or the host changed. `delegation` is the JSON the participant sent, as a string, so receivers verify it themselves. `keyEpoch` is the epoch that participant has proved. `muted` is `host` or `locked`. |
+| `roster` | every participant but the one whose join caused it | `host`, `roster`: array of `{fid, ssrc, routeId, delegation, keyEpoch, muted?, hand?, candidates?}`, `removed`: the FIDs removed with `kick` and not allowed back, sorted | Someone joined, left, proved a key; a mute, a hand or the host changed. `delegation` is the JSON the participant sent, as a string, so receivers verify it themselves. `keyEpoch` is the epoch that participant has proved. `muted` is `host` or `locked`. |
 | `knock` | the host | `fid`, `delegation` | A join was refused with 409 because the `p2p` host has not registered `authPub`. The delegation is the joiner's own, which the host verifies as it would an answer (FIMP5 §6.2). |
 | `rekey` | every participant | `symkeyVersion`, `nonce`, `authPub`, `keyEpoch`, `proveWithinSeconds` | `call.rekey`. |
 | `muted` | the target | `locked` (boolean) | `mute` or `lockMute`. |
@@ -490,6 +492,7 @@ Refusals are FAPI responses with these codes (FAPI1), and a message saying why.
 | Version | Date | Changes |
 |---|---|---|
 | 1 | 2026-09-29 | Initial specification: eleven methods, notices, media forwarding, speaker selection, attestations, host role, charging, limits and error codes. Written from VOICE_SPEC §5–§7 and FC-JDK's `CallRelay` after the Android and Mac clients interoperated through it. |
+| 2 | 2026-12-11 | `call.control` `unban`: the host allows a removed FID back. `removed` in the `roster` notice and the `call.join` response. |
 
 ## 13. References
 

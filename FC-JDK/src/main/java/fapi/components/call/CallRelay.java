@@ -534,6 +534,7 @@ public final class CallRelay {
         r.put("datagram", true); // the §2.3 capability signal
         r.put("roster", roster(m));
         r.put("host", m.hostFid); // the joiner gets no roster notice of its own join
+        r.put("removed", removed(m));
         r.put("keyEpoch", m.keyEpoch);
         r.put("speakers", m.speakers);
         return r;
@@ -558,6 +559,15 @@ public final class CallRelay {
         if ("end".equals(action)) {
             if (!isHost) throw new Refused(FORBIDDEN, "only the host ends the meeting");
             endMeeting(m, now);
+            return Map.of();
+        }
+        if ("unban".equals(action)) {
+            // Allows a removed FID back (§4.6): it is not in the meeting, so no participant is its target.
+            if (!isHost) throw new Refused(FORBIDDEN, "only the host moderates");
+            if (!(p.get("target") instanceof String fid) || !m.banned.remove(fid)) {
+                throw new Refused(NOT_FOUND, "not removed from this meeting");
+            }
+            pushRoster(m, null);
             return Map.of();
         }
         List<Participant> targets = targets(m, p.get("target"));
@@ -704,6 +714,13 @@ public final class CallRelay {
         me.handRaised = Boolean.TRUE.equals(p.get("raised"));
         pushRoster(m, null);
         return Map.of();
+    }
+
+    /** The FIDs the host removed and has not allowed back, sorted: the host's pane lists them (§4.6). */
+    private static List<String> removed(Meeting m) {
+        List<String> out = new ArrayList<>(m.banned);
+        java.util.Collections.sort(out);
+        return out;
     }
 
     /** A target: a FID (all its devices here) or an ssrc. */
@@ -1081,7 +1098,8 @@ public final class CallRelay {
 
     /** §7.2: a roster notice to everyone in the call but {@code except}. */
     private void pushRoster(Meeting m, Participant except) {
-        byte[] body = json(Map.of("type", "roster", "meetingId", m.id, "host", m.hostFid, "roster", roster(m)));
+        byte[] body = json(Map.of("type", "roster", "meetingId", m.id, "host", m.hostFid, "roster", roster(m),
+                "removed", removed(m)));
         for (Participant p : m.order) {
             if (p != except) transport.notify(p.peerId, 1, body);
         }
