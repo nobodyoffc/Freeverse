@@ -51,6 +51,10 @@ public class GetTxHistory extends HttpServlet {
 
             if ("FCH".equalsIgnoreCase(coin)) {
                 return getTxHistoryFch(address);
+            } else if (EtherscanHistory.supports(coin)) {
+                // ETH/USDT/USDC: relayed from Etherscan with the server's own key,
+                // for clients whose network can't reach Etherscan.
+                return EtherscanHistory.fetch(settings, coin, address, params.get("page"));
             } else {
                 throw new Exception("Coin '" + coin + "' is not supported by this server.");
             }
