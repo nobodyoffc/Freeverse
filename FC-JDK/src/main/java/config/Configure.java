@@ -831,7 +831,8 @@ public ApiProvider chooseApiProviderOrAdd(Map<String, ApiProvider> apiProviderMa
             while(true) {
                 passwordBytes = Inputer.resetNewPassword(br);
                 if(passwordBytes!=null) break;
-                System.out.println("A password is required. Try again.");
+                // Null also means end of input: asking again would spin forever.
+                if(!Inputer.askIfYes(br, "A password is required. Try again?")) System.exit(0);
             }
             configure = creatNewConfigure(passwordBytes);
         }else {
@@ -878,6 +879,10 @@ public ApiProvider chooseApiProviderOrAdd(Map<String, ApiProvider> apiProviderMa
             password = Inputer.inputPassword(br, "Password wrong. Try again. 'c' to create new one. 'q' to quit:");
             if (password != null && Arrays.equals(password, new char[]{'c'})) {
                 passwordBytes = Inputer.resetNewPassword(br);
+                if (passwordBytes == null) {
+                    System.exit(0);
+                    return null;
+                }
                 configure = creatNewConfigure(passwordBytes);
                 break;
             } else if (password != null && Arrays.equals(password, new char[]{'q'})) {
@@ -915,7 +920,8 @@ public ApiProvider chooseApiProviderOrAdd(Map<String, ApiProvider> apiProviderMa
                     this.symkey = Hash.sha256(passwordBytes);
                     return true;
                 }
-                System.out.println("A password is required. Try again.");
+                // Null also means end of input: asking again would spin forever.
+                if(!Inputer.askIfYes(br, "A password is required. Try again?")) System.exit(0);
             }
         }else return verifyPassword(getPasswordHash(), br);
     }
