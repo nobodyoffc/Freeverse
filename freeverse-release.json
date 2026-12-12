@@ -21,12 +21,6 @@
       "desc": "Command-line client of APIP services." },
     { "name": "ApipManager", "path": "APIP/ApipManager", "langs": ["Java"],
       "desc": "Sets up and manages an APIP service." },
-    { "name": "DiskServer", "path": "DISK/DiskServer", "langs": ["Java"],
-      "desc": "DISK storage service.", "protocols": ["FAPI12"] },
-    { "name": "DiskClient", "path": "DISK/DiskClient", "langs": ["Java"],
-      "desc": "Command-line client of DISK services.", "protocols": ["FAPI12"] },
-    { "name": "DiskManager", "path": "DISK/DiskManager", "langs": ["Java"],
-      "desc": "Sets up and manages a DISK service.", "protocols": ["FAPI12"] },
     { "name": "FreeIM", "path": "FreeIM", "langs": ["Java"],
       "desc": "Simple P2P chat and file transfer on FUDP.",
       "protocols": ["FUDP0", "FIMP0", "FIMP1"] }
