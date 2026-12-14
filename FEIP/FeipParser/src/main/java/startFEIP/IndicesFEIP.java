@@ -2,7 +2,11 @@ package startFEIP;
 
 import utils.EsUtils;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch._types.Conflicts;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
+import co.elastic.clients.elasticsearch._types.query_dsl.Query;
+import co.elastic.clients.elasticsearch.core.UpdateByQueryResponse;
+import co.elastic.clients.json.JsonData;
 import constants.IndicesNames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,6 +14,8 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 
 public class IndicesFEIP {
 
@@ -234,6 +240,44 @@ public class IndicesFEIP {
 		// Other
 		createIndex(esClient, IndicesNames.NOBODY, "nobody.json");
 		createIndex(esClient, IndicesNames.NEWS, "news.json");
+	}
+
+	private static final int CLEAR_FREER_ATTEMPTS = 10;
+
+	/**
+	 * Removes the FEIP-managed fields ({@link FeipConstants#FREER_FEIP_FIELDS}) from every freer
+	 * document, keeping the chain fields FchParser writes. A parse from 0 rebuilds them; left in
+	 * place, the replay meets its own earlier results (a master "already set", CIDs already used)
+	 * and refuses ops the chain accepted. FchParser may update a freer meanwhile, so conflicting
+	 * documents are retried until none still holds a FEIP field.
+	 *
+	 * @return true if every freer document is clear
+	 */
+	public static boolean clearFreerFeipFields(ElasticsearchClient esClient) throws IOException {
+		List<Query> holders = FeipConstants.FREER_FEIP_FIELDS.stream()
+				.map(f -> Query.of(q -> q.exists(e -> e.field(f))))
+				.toList();
+		Map<String, JsonData> params = Map.of("fields", JsonData.of(FeipConstants.FREER_FEIP_FIELDS));
+
+		for (int attempt = 1; attempt <= CLEAR_FREER_ATTEMPTS; attempt++) {
+			UpdateByQueryResponse response = esClient.updateByQuery(u -> u
+					.index(IndicesNames.FREER)
+					.conflicts(Conflicts.Proceed)
+					.refresh(true)
+					.query(q -> q.bool(b -> b.should(holders).minimumShouldMatch("1")))
+					.script(sc -> sc.inline(in -> in
+							.lang("painless")
+							.source("for (f in params.fields) { ctx._source.remove(f); }")
+							.params(params))));
+			long updated = response.updated() == null ? 0 : response.updated();
+			long conflicts = response.versionConflicts() == null ? 0 : response.versionConflicts();
+			boolean failed = response.failures() != null && !response.failures().isEmpty();
+			log.info("Clearing FEIP fields on freer, attempt {}: {} cleared, {} conflicts{}.",
+					attempt, updated, conflicts, failed ? ", failures " + response.failures() : "");
+			if (!failed && conflicts == 0) return true;
+		}
+		log.error("Freer documents still hold FEIP fields after {} attempts.", CLEAR_FREER_ATTEMPTS);
+		return false;
 	}
 
 	public static void deleteAllIndices(ElasticsearchClient esClient) throws IOException {

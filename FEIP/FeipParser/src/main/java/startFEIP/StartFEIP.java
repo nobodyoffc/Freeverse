@@ -125,6 +125,14 @@ public class StartFEIP {
 					deleteAllIndices(esClient);
 					TimeUnit.SECONDS.sleep(3);
 
+					// freer belongs to FchParser and is kept, but its FEIP fields are rebuilt
+					// by this parse: clear them, or the replay refuses ops against stale state.
+					System.out.println("Clearing FEIP fields on freer...");
+					if (!IndicesFEIP.clearFreerFeipFields(esClient)) {
+						System.out.println("Could not clear every freer document. Not parsing; see the log.");
+						return;
+					}
+
 					System.out.println("Creating indices...");
 					createAllIndices(esClient);
 					TimeUnit.SECONDS.sleep(2);
