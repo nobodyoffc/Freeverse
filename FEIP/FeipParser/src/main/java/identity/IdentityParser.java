@@ -606,6 +606,13 @@ public class IdentityParser {
 				doc.put("lastHeight", freerHist.getHeight());
 				return partialUpdateFreer(esClient, freerHist.getSigner(), doc);
 			}
+			// Naming the master already set changes nothing, but the declaration is still kept:
+			// a reparse over a freer index that has the master meets every declaration this way,
+			// and its history record holds the cipherPrikey that clients recover the servant from.
+			if(cid.getMaster().equals(freerHist.getMaster())) {
+				log.info("Master already set to {}; keeping the declaration.", freerHist.getMaster());
+				return true;
+			}
 			log.info("Master had been set.");
 			return false;
 		}else {
