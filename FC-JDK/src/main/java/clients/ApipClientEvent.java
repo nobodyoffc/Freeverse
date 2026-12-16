@@ -627,7 +627,8 @@ public class ApipClientEvent {
         switch (authType){
 
             case ENCRYPTED -> {
-                Encryptor encryptor = new Encryptor(AlgorithmId.FC_EccK1AesCbc256_No1_NrC7);
+                // AES-GCM, like the reply: it detects a tampered request, which CBC does not.
+                Encryptor encryptor = new Encryptor(AlgorithmId.FC_EccK1AesGcm256_No1_NrC7);
 
                 if(myPrikey == null){
                     code = CodeMessage.Code1033MissPrikey;
