@@ -78,7 +78,6 @@ public class Constants {
     public static final String DOT_FV = ".fv";
     public static final int MaxOpFileSize = 200 * 1024 * 1024;//251658240;
     public static final String FBBP = "FBBP";
-    public static final String SESSION_NAME = "SessionName";
     public static final String WEBHOOK_FILE = "webhook.json";
     public static final String APIP = "apip";
     public static final String V1 = "V1";

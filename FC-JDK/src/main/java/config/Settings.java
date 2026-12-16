@@ -1276,11 +1276,6 @@ public class Settings {
                 apiAccount.setUserPrikeyCipher(newCipher);
                 apiAccount.setUserPubkey(ApiAccount.makePubkey(newCipher,newSymkey));
             }
-            if(apiAccount.getSession()!=null && apiAccount.getSession().getKeyCipher()!=null){
-                String cipher = apiAccount.getSession().getKeyCipher();
-                String newCipher = replaceCipher(cipher,oldSymkey,newSymkey);
-                apiAccount.getSession().setKeyCipher(newCipher);
-            }
         }
 
         if(jedisPoolOnlyForServer!=null){
@@ -1572,7 +1567,10 @@ public class Settings {
 
             switch (module.getType()) {
                 case SERVICE -> initClientGroupMute(ServiceType.valueOf(module.getName()));
-                case MANAGER -> initManager(Manager.ManagerType.valueOf(module.getName()));
+                case MANAGER -> {
+                    Manager.ManagerType mt = managerType(module.getName());
+                    if (mt != null) initManager(mt);
+                }
                 default -> log.warn("Unknown module type: " + module.getName());
             }
 
@@ -1609,7 +1607,8 @@ public class Settings {
                                 + " manager. Aborting startup.");
                         return;
                     }
-                    initManager(Manager.ManagerType.valueOf(module.getName()));
+                    Manager.ManagerType mt = managerType(module.getName());
+                    if (mt != null) initManager(mt);
                 }
                 case NODE -> initNode(module.getName());
                 default -> log.warn("Unknown module type: " + module.getName());
@@ -1630,6 +1629,19 @@ public class Settings {
     }
 
 
+    /**
+     * The manager type of a module name, or null for one this version no longer has (such as
+     * SESSION), which settings files saved by older versions may still list.
+     */
+    private static Manager.ManagerType managerType(String name) {
+        try {
+            return Manager.ManagerType.valueOf(name);
+        } catch (IllegalArgumentException e) {
+            log.warn("Skipping the module {}: this version has no such manager.", name);
+            return null;
+        }
+    }
+
     public Manager<?> initManager(Manager.ManagerType type) {
         if(managers ==null) managers = new HashMap<>();
         Manager<?> manager = managers.get(type);
@@ -1638,7 +1650,6 @@ public class Settings {
         switch (type) {
             case CID -> managers.put(type, new CidManager(this));
             case CASH -> managers.put(type, new CashManager(this));
-            case SESSION -> managers.put(type, new SessionManager(this));
             case NONCE -> managers.put(type, new NonceManager(this));
             case MAIL -> managers.put(type, new MailManager(this));
             case CONTACT -> managers.put(type, new ContactManager(this));

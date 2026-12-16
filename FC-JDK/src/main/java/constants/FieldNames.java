@@ -93,7 +93,6 @@ public class FieldNames {
     public static final String INDEX = "index";
     public static final String ENTITY = "entity";
     public static final String SINCE = "since";
-    public static final String HOOK_SESSION_NAME_KEY = "hookSessionNameKey";
     public static final String SENDER = "sender";
     public static final String RECIPIENT = "recipient";
     public static final String TX_ID = "txId";
@@ -163,7 +162,6 @@ public class FieldNames {
     public static final String DESC = "desc";
     public static final String LOCAL_NAMES = "localNames";
     public static final String NUMBER = "number";
-    public static final String SING_IN_MODE = "signInMode";
     public static final String PUB_KEY = "pubkey";
     public static final String TEAM = "team";
     public static final String ROOM = "room";
@@ -179,7 +177,6 @@ public class FieldNames {
     public static final String ORDER_VIA = "orderVia";
     public static final String MIN_PAYMENT = "minPayment";
     public static final String MIN_CREDIT = "minCredit";
-    public static final String SESSION_KEY = "sessionKey";
     public static final String PRICE_PER_K_B = "pricePerKB";
     public static final String PRICE_PER_K_B_IN = "pricePerKBIn";
     public static final String PRICE_PER_K_B_OUT = "pricePerKBOut";
@@ -187,8 +184,6 @@ public class FieldNames {
     public static final String PRICE_PER_K_BYTES_CARVE = "pricePerKBCarve";
     public static final String PRICE_PER_REQUEST = "pricePerRequest";
     public static final String BALANCE = "balance";
-    public static final String SESSION_KEY_CIPHER = "sessionKeyCipher";
-    public static final String ID_SESSION_NAME = "idSessionName";
     public static final String EXPEND = "expend";
     public static final String CASH = "cash";
 

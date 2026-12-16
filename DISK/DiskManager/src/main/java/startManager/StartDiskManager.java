@@ -61,7 +61,6 @@ public class StartDiskManager {
          modules.add(new Module(Service.class.getSimpleName(), ServiceType.ES.name()));
          modules.add(new Module(Service.class.getSimpleName(), ServiceType.APIP.name()));
          modules.add(new Module(Manager.class.getSimpleName(), Manager.ManagerType.CASH.name()));
-         modules.add(new Module(Manager.class.getSimpleName(), Manager.ManagerType.SESSION.name()));
          modules.add(new Module(Manager.class.getSimpleName(), Manager.ManagerType.NONCE.name()));
          modules.add(new Module(Manager.class.getSimpleName(), Manager.ManagerType.ACCOUNT.name()));
          modules.add(new Module(Manager.class.getSimpleName(), Manager.ManagerType.DISK.name()));

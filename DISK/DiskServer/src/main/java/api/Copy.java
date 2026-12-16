@@ -64,14 +64,15 @@ public class Copy extends HttpServlet {
             return;
         }
 
-        String sessionName = httpRequestChecker.getSessionName();
-        if (sessionName == null) {
-            replier.replyHttp(CodeMessage.Code1002SessionNameMissed, response);
+        // The clipboard belongs to the requester's FID, which only an encrypted POST carries.
+        String fid = httpRequestChecker.getFid();
+        if (fid == null) {
+            replier.replyHttp(CodeMessage.Code1034EncryptedRequestRequired, response);
             return;
         }
 
         // Save to Redis
-        saveToRedis(sessionName, data, expiry, replier, response);
+        saveToRedis(fid, data, expiry, replier, response);
     }
 
     @Override
@@ -126,24 +127,25 @@ public class Copy extends HttpServlet {
             return;
         }
 
-        String sessionName = httpRequestChecker.getSessionName();
-        if (sessionName == null) {
-            replier.replyHttp(CodeMessage.Code1002SessionNameMissed, response);
+        // The clipboard belongs to the requester's FID, which only an encrypted POST carries.
+        String fid = httpRequestChecker.getFid();
+        if (fid == null) {
+            replier.replyHttp(CodeMessage.Code1034EncryptedRequestRequired, response);
             return;
         }
 
         // Save to Redis
-        saveToRedis(sessionName, data, expiry, replier, response);
+        saveToRedis(fid, data, expiry, replier, response);
     }
 
-    private void saveToRedis(String sessionName, String data, int expiry, ReplyBody replier, HttpServletResponse response) throws IOException {
+    private void saveToRedis(String fid, String data, int expiry, ReplyBody replier, HttpServletResponse response) throws IOException {
         JedisPool jedisPool = (JedisPool) settings.getClient(ServiceType.REDIS);
         if (jedisPool == null) {
             replier.replyOtherErrorHttp("Redis service is not available.", response);
             return;
         }
 
-        String redisKey = settings.getSid() + "_clipboard_" + sessionName;
+        String redisKey = settings.getSid() + "_clipboard_" + fid;
 
         try (Jedis jedis = jedisPool.getResource()) {
             jedis.setex(redisKey, expiry, data);

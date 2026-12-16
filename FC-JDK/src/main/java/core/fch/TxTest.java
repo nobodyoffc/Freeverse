@@ -66,9 +66,6 @@ public class TxTest {
 
         BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
 
-        byte[] sessionKey = getSessionKey(br);
-        if (sessionKey == null) return;
-
         //Make multi-sign address
         List<byte[]> pubKeyList = new ArrayList<>();
 
@@ -86,7 +83,6 @@ public class TxTest {
 
         ApipClient apipClient = new ApipClient();
         apipClient.setUrlHead(urlHead);
-        apipClient.setSessionKey(sessionKey);
         String id = mFid;
         Map<String, Multisig> p2SHMap = apipClient.multisigByIds(RequestMethod.POST,AuthType.ENCRYPTED,mFid);
         if(p2SHMap==null)return;
@@ -155,25 +151,6 @@ public class TxTest {
         System.out.println("New:" + multiSignDataD.toJson());
     }
 
-    @Nullable
-    private static byte[] getSessionKey(BufferedReader br) {
-        System.out.println("Confirm or set your password...");
-        byte[] passwordBytes = Inputer.getPasswordBytes(br);
-        byte[] symKey = Hash.sha256x2(passwordBytes);
-        byte[] sessionKey = new byte[0];
-        try {
-            ApiAccount apiAccount = ApiAccount.checkApipAccount(br, passwordBytes.clone());
-            if (apiAccount == null) return null;
-            sessionKey = ApiAccount.decryptSessionKey(apiAccount.getSession().getKeyCipher(), Hash.sha256x2(passwordBytes));
-            if (sessionKey == null) return null;
-            BytesUtils.clearByteArray(passwordBytes);
-        } catch (Exception e) {
-            e.printStackTrace();
-            System.out.println("Wrong password, try again.");
-        }
-        return sessionKey;
-    }
-
     private static void lockTimeTxTest(ApipClient apipClient) {
         String priKey = "L2bHRej6Fxxipvb4TiR5bu1rkT3tRp8yWEsUy4R1Zb8VMm2x7sd8";
         String priKey32 = Hex.toHex(getPrikey32(priKey));
@@ -184,9 +161,6 @@ public class TxTest {
         String fid = KeyTools.pubkeyToFchAddr(pubkey);
 
         BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
-        byte[] sessionKey = getSessionKey(br);
-        if (sessionKey == null) return;
-
         String urlHead = Constants.UrlHead_CID_CASH;
 
         List<Cash> sendToList = new ArrayList<>();

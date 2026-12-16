@@ -7,7 +7,6 @@ import core.crypto.Encryptor;
 import data.fchData.Block;
 import managers.AccountManager;
 import managers.Manager;
-import managers.SessionManager;
 import server.HttpRequestChecker;
 import utils.FchUtils;
 import utils.Hex;
@@ -35,7 +34,6 @@ public class ReplyBody extends FcObject {
     protected String bestBlockId; //For rollback checking
     protected transient String sid;
     protected transient AccountManager accountHandler;
-    protected transient SessionManager sessionHandler;
     protected transient HttpRequestChecker httpRequestChecker;
     protected transient Settings settings;
     protected transient String finalJson;
@@ -48,8 +46,6 @@ public class ReplyBody extends FcObject {
         this.settings = settings;
         if (settings.getManager(Manager.ManagerType.ACCOUNT) != null)
             accountHandler = (AccountManager) settings.getManager(Manager.ManagerType.ACCOUNT);
-        if (settings.getManager(Manager.ManagerType.SESSION) != null)
-            sessionHandler = (SessionManager) settings.getManager(Manager.ManagerType.SESSION);
     }
     public String replyError(int code){
         this.data=null;
@@ -114,8 +110,6 @@ public class ReplyBody extends FcObject {
         String fid = httpRequestChecker.getFid();
         if(fid==null) return null;
 
-        // Get session info
-        String sessionName = httpRequestChecker.getSessionName();
         String via = httpRequestChecker.getVia();
 
         // Check if user is account owner
@@ -126,11 +120,6 @@ public class ReplyBody extends FcObject {
         }
 
         long newBalance = accountHandler.userSpend(fid, apiName, length,via);
-
-        // If balance exceeds credit limit, remove session
-        if (newBalance < -accountHandler.getMinCredit() && sessionName != null) {
-            sessionHandler.removeSession(sessionName);
-        }
 
         balance = newBalance;
         return newBalance;
@@ -348,13 +337,7 @@ public class ReplyBody extends FcObject {
                     result = encryptor.encryptByAsyTwoWay(replyStr.getBytes(),prikey,Hex.fromHex(pubkey));
                 }
             }
-            case FC_SIGN_BODY,FC_SIGN_URL -> {
-                String sessionKey = httpRequestChecker.getSessionKey();
-                if (sessionKey != null) {
-                    String sign = Signature.symSign(replyStr, sessionKey);
-                    if (sign != null) response.setHeader(CodeMessage.SignInHeader, sign);
-                }
-            }
+            default -> {}
         }
 
         if(result!=null)

@@ -3,7 +3,6 @@ package clients;
 import config.Configure;
 import core.crypto.*;
 import data.apipData.RequestBody;
-import data.apipData.SignInMode;
 import data.fcData.*;
 import data.feipData.ServiceType;
 import server.ApipApi;
@@ -47,23 +46,15 @@ public abstract class FcClient {
     protected String via;
     protected ApipClientEvent apipClientEvent;
     protected byte[] symkey;
-    /**
-     * Retained only for backward compatibility with callers/config that still read it
-     * (e.g. Order, TxTest, StartApipClient, ApiAccount JSON). The request auth flow no
-     * longer uses session keys: requests are either FREE (GET) or AsyTwoWay ENCRYPTED (POST).
-     */
-    protected byte[] sessionKey;
     protected ApipClient apipClient;
     protected DiskClient diskClient;
     protected boolean isAllowFreeRequest;
     protected ServiceType serviceType;
     protected Gson gson = new Gson();
-    protected boolean sessionFreshen=false;
     protected Long bestHeight;
     public FcClient() {}
     public FcClient(ApiProvider apiProvider, ApiAccount apiAccount, byte[] symkey) {
         this.apiAccount = apiAccount;
-        this.sessionKey = apiAccount.getSessionKey();
         this.apiProvider = apiProvider;
         this.symkey = symkey;
         this.urlHead = apiAccount.getApiUrl();
@@ -75,7 +66,6 @@ public abstract class FcClient {
         this.apipClient = apipClient;
 
         this.apiAccount = apiAccount;
-        this.sessionKey = apiAccount.getSessionKey();
         this.urlHead = apiAccount.getApiUrl();
         this.via = apiAccount.getVia();
 
@@ -136,59 +126,59 @@ public abstract class FcClient {
         if(paramMap==null)paramMap = new HashMap<>();
         paramMap.put(API_VER,ver);
         if(authType==null) authType = AuthType.FREE;
-        return requestBase(urlTail, ApipClientEvent.RequestBodyType.FCDSL, null, null, null, paramMap, null, ApipClientEvent.ResponseBodyType.FC_REPLY, null, null, authType, null, RequestMethod.GET
+        return requestBase(urlTail, ApipClientEvent.RequestBodyType.FCDSL, null, null, null, paramMap, null, ApipClientEvent.ResponseBodyType.FC_REPLY, null, null, authType, RequestMethod.GET
         );
     }
-    public Object requestFile(String ver, String apiName, Fcdsl fcdsl, String responseFileName, @Nullable String responseFilePath, AuthType authType, byte[] authKey, RequestMethod method){
-        return requestFile(null,  ver, apiName,fcdsl,responseFileName, responseFilePath, authType, authKey, method);
+    public Object requestFile(String ver, String apiName, Fcdsl fcdsl, String responseFileName, @Nullable String responseFilePath, AuthType authType, RequestMethod method){
+        return requestFile(null,  ver, apiName,fcdsl,responseFileName, responseFilePath, authType, method);
     }
-    public Object requestFile(String sn, String ver, String apiName, Fcdsl fcdsl, String responseFileName, @Nullable String responseFilePath, AuthType authType, byte[] authKey, RequestMethod method){
+    public Object requestFile(String sn, String ver, String apiName, Fcdsl fcdsl, String responseFileName, @Nullable String responseFilePath, AuthType authType, RequestMethod method){
         String urlTail = ApiUrl.makeUrlTail(sn, apiName,ver);
-        requestBase(urlTail, ApipClientEvent.RequestBodyType.FCDSL, fcdsl, null, null, null, null, ApipClientEvent.ResponseBodyType.FILE, responseFileName, responseFilePath, authType, authKey, method);
+        requestBase(urlTail, ApipClientEvent.RequestBodyType.FCDSL, fcdsl, null, null, null, null, ApipClientEvent.ResponseBodyType.FILE, responseFileName, responseFilePath, authType, method);
         ReplyBody responseBody = apipClientEvent.getResponseBody();
         if(responseBody !=null)return responseBody.getData();
         return null;
     }
-    public Object requestJsonByFcdsl(String ver, String apiName, @Nullable Fcdsl fcdsl, AuthType authType, @Nullable byte[] authKey, RequestMethod method){
-        return requestJsonByFcdsl(null, ver, apiName, fcdsl, authType, authKey, method);
+    public Object requestJsonByFcdsl(String ver, String apiName, @Nullable Fcdsl fcdsl, AuthType authType, RequestMethod method){
+        return requestJsonByFcdsl(null, ver, apiName, fcdsl, authType, method);
     }
-    public Object requestJsonByFcdsl(String sn, String ver, String apiName, @Nullable Fcdsl fcdsl, AuthType authType, @Nullable byte[] authKey, RequestMethod method){
+    public Object requestJsonByFcdsl(String sn, String ver, String apiName, @Nullable Fcdsl fcdsl, AuthType authType, RequestMethod method){
         String urlTail = ApiUrl.makeUrlTail(sn, apiName,ver);
 
-        // No session-key auth: GET is FREE, POST is AsyTwoWay ENCRYPTED (authenticated by the
-        // requester's pubkey carried in the cipher). ENCRYPTED does not use authKey.
+        // GET is FREE; POST is AsyTwoWay ENCRYPTED, which says who the requester is.
         if(authType==null)
             authType = method.equals(RequestMethod.GET) ? AuthType.FREE : AuthType.ENCRYPTED;
 
-        return requestBase(urlTail, ApipClientEvent.RequestBodyType.FCDSL, fcdsl, null, null, null, null, ApipClientEvent.ResponseBodyType.FC_REPLY, null, null, authType, authKey, method
+        return requestBase(urlTail, ApipClientEvent.RequestBodyType.FCDSL, fcdsl, null, null, null, null, ApipClientEvent.ResponseBodyType.FC_REPLY, null, null, authType, method
         );
     }
 
-    public Object requestFileByFcdsl(String sn, String ver, String apiName, @Nullable Fcdsl fcdsl, String responseFileName, @Nullable String responseFilePath, @Nullable byte[] authKey, RequestMethod method){
+    public Object requestFileByFcdsl(String sn, String ver, String apiName, @Nullable Fcdsl fcdsl, String responseFileName, @Nullable String responseFilePath, RequestMethod method){
         String urlTail = ApiUrl.makeUrlTail(sn, apiName,ver);
-        AuthType authType = (authKey!=null) ? AuthType.ENCRYPTED : AuthType.FREE;
+        AuthType authType = method.equals(RequestMethod.POST) ? AuthType.ENCRYPTED : AuthType.FREE;
 
-        return requestBase(urlTail, ApipClientEvent.RequestBodyType.FCDSL, fcdsl, null, null, null, null, ApipClientEvent.ResponseBodyType.FILE, responseFileName, responseFilePath, authType, authKey, method
+        return requestBase(urlTail, ApipClientEvent.RequestBodyType.FCDSL, fcdsl, null, null, null, null, ApipClientEvent.ResponseBodyType.FILE, responseFileName, responseFilePath, authType, method
         );
     }
     public Object requestJsonByFile(String ver, String apiName,
                                     @Nullable Map<String,String>  paramMap,
-                                    @Nullable byte[] authKey,
                                     String requestFileName){
-        return requestJsonByFile(null,ver,apiName,paramMap,authKey,requestFileName);
+        return requestJsonByFile(null,ver,apiName,paramMap,requestFileName);
     }
     public Object requestJsonByFile(String sn, String ver, String apiName,
                                     @Nullable Map<String,String>  paramMap,
-                                    @Nullable byte[] authKey,
                                     String requestFileName){
         String urlTail = ApiUrl.makeUrlTail(sn, apiName,ver);
-        AuthType authType = (authKey!=null) ? AuthType.ENCRYPTED : AuthType.FREE;
+        // Encrypted to the dealer when we have a key: the server then knows and charges us, and
+        // a changed upload is refused. Without a key the file goes plain, which servers accept
+        // unless they set forbidFreeApi.
+        AuthType authType = canEncrypt() ? AuthType.ENCRYPTED : AuthType.FREE;
 
-        return requestBase(urlTail, ApipClientEvent.RequestBodyType.FILE, null, null, null, paramMap, requestFileName, ApipClientEvent.ResponseBodyType.FC_REPLY, null, null, authType, authKey, RequestMethod.POST
+        return requestBase(urlTail, ApipClientEvent.RequestBodyType.FILE, null, null, null, paramMap, requestFileName, ApipClientEvent.ResponseBodyType.FC_REPLY, null, null, authType, RequestMethod.POST
         );
     }
 
-    public Object requestBase(String urlTail, ApipClientEvent.RequestBodyType requestBodyType, @Nullable Fcdsl fcdsl, @Nullable String requestBodyStr, @Nullable byte[] requestBodyBytes, @Nullable Map<String,String> paramMap, String requestFileName, ApipClientEvent.ResponseBodyType responseBodyType, String responseFileName, String responseFilePath, AuthType authType, @Nullable byte[] authKey, RequestMethod httpMethod){
+    public Object requestBase(String urlTail, ApipClientEvent.RequestBodyType requestBodyType, @Nullable Fcdsl fcdsl, @Nullable String requestBodyStr, @Nullable byte[] requestBodyBytes, @Nullable Map<String,String> paramMap, String requestFileName, ApipClientEvent.ResponseBodyType responseBodyType, String responseFileName, String responseFilePath, AuthType authType, RequestMethod httpMethod){
 
         if(httpMethod.equals(RequestMethod.GET)){
             requestBodyType= ApipClientEvent.RequestBodyType.NONE;
@@ -198,7 +188,7 @@ public abstract class FcClient {
             }
         }
 
-        apipClientEvent = new ApipClientEvent(urlHead,urlTail, requestBodyType,fcdsl,requestBodyStr,requestBodyBytes,paramMap,requestFileName, responseBodyType,responseFileName,responseFilePath,authType, authKey, via);
+        apipClientEvent = new ApipClientEvent(urlHead,urlTail, requestBodyType,fcdsl,requestBodyStr,requestBodyBytes,paramMap,requestFileName, responseBodyType,responseFileName,responseFilePath,authType, via);
 
         byte[] myPrikey = null;
         String itsPubkey = null;
@@ -216,8 +206,8 @@ public abstract class FcClient {
 
         try {
             switch (httpMethod) {
-                case GET -> apipClientEvent.get(authKey);
-                case POST -> apipClientEvent.post(authKey, myPrikey, itsPubkey);
+                case GET -> apipClientEvent.get();
+                case POST -> apipClientEvent.post(myPrikey, itsPubkey);
                 default -> apipClientEvent.setCode(CodeMessage.Code1022NoSuchMethod);
             }
         }catch (Exception e){
@@ -225,6 +215,11 @@ public abstract class FcClient {
             return null;
         }
         return checkResult();
+    }
+
+    /** Whether this client has a key to encrypt requests with. */
+    protected boolean canEncrypt() {
+        return apiAccount != null && apiAccount.getUserPrikeyCipher() != null && symkey != null;
     }
 
     @org.jetbrains.annotations.Nullable
@@ -245,14 +240,14 @@ public abstract class FcClient {
         return itsPubkey;
     }
 
-    public Object request(String sn, String ver, String apiName, ApipClientEvent.RequestBodyType requestBodyType, @Nullable Fcdsl fcdsl, @Nullable String requestBodyStr, @Nullable byte[] requestBodyBytes, @Nullable Map<String,String> paramMap, String requestFileName, ApipClientEvent.ResponseBodyType responseBodyType, String responseFileName, String responseFilePath, AuthType authType, @Nullable byte[] authKey, RequestMethod httpMethod){
+    public Object request(String sn, String ver, String apiName, ApipClientEvent.RequestBodyType requestBodyType, @Nullable Fcdsl fcdsl, @Nullable String requestBodyStr, @Nullable byte[] requestBodyBytes, @Nullable Map<String,String> paramMap, String requestFileName, ApipClientEvent.ResponseBodyType responseBodyType, String responseFileName, String responseFilePath, AuthType authType, RequestMethod httpMethod){
         String urlTail = ApiUrl.makeUrlTail(sn, apiName,ver);
-       return requestBase(urlTail, requestBodyType, fcdsl, requestBodyStr, requestBodyBytes, paramMap, requestFileName, responseBodyType, responseFileName, responseFilePath, authType, authKey, httpMethod);
+       return requestBase(urlTail, requestBodyType, fcdsl, requestBodyStr, requestBodyBytes, paramMap, requestFileName, responseBodyType, responseFileName, responseFilePath, authType, httpMethod);
     }
 
-    public Object requestBytes(String sn, String ver, String apiName, ApipClientEvent.RequestBodyType requestBodyType, @Nullable Fcdsl fcdsl, @Nullable Map<String,String> paramMap, AuthType authType, @Nullable byte[] authKey, RequestMethod httpMethod){
+    public Object requestBytes(String sn, String ver, String apiName, ApipClientEvent.RequestBodyType requestBodyType, @Nullable Fcdsl fcdsl, @Nullable Map<String,String> paramMap, AuthType authType, RequestMethod httpMethod){
         String urlTail = ApiUrl.makeUrlTail(sn, apiName,ver);
-        return requestBase(urlTail, requestBodyType, fcdsl, null, null, paramMap, null, ApipClientEvent.ResponseBodyType.BYTES, null, null, authType, authKey, httpMethod);
+        return requestBase(urlTail, requestBodyType, fcdsl, null, null, paramMap, null, ApipClientEvent.ResponseBodyType.BYTES, null, null, authType, httpMethod);
     }
 
     public Object checkResult(){
@@ -399,7 +394,7 @@ public abstract class FcClient {
 
     public Object ping(String ver, RequestMethod requestMethod, AuthType authType, ServiceType serviceType) {
         String urlTail = ApiUrl.makeUrlTail(null,PING.getName(),ver);//"/"+ ver +"/"+ PING;
-        Object data = requestBase(urlTail, ApipClientEvent.RequestBodyType.FCDSL, null, null, null, null, null, ApipClientEvent.ResponseBodyType.FC_REPLY, null, null, authType, null, requestMethod);
+        Object data = requestBase(urlTail, ApipClientEvent.RequestBodyType.FCDSL, null, null, null, null, null, ApipClientEvent.ResponseBodyType.FC_REPLY, null, null, authType, requestMethod);
         if(requestMethod.equals(RequestMethod.POST)) {
             // apipClient may be null when this client was built without a helper client
             // (e.g. connectApip uses the 3-arg constructor). Fall back to this client
@@ -447,14 +442,6 @@ public abstract class FcClient {
         this.symkey = symkey;
     }
 
-    public byte[] getSessionKey() {
-        return sessionKey;
-    }
-
-    public void setSessionKey(byte[] sessionKey) {
-        this.sessionKey = sessionKey;
-    }
-
     public ApipClient getApipClient() {
         return apipClient;
     }
@@ -465,15 +452,6 @@ public abstract class FcClient {
 
     public void close(){
     }
-
-    public boolean isSessionFreshen() {
-        return sessionFreshen;
-    }
-
-    public void setSessionFreshen(boolean sessionFreshen) {
-        this.sessionFreshen = sessionFreshen;
-    }
-
 
     public void setClientEvent(ApipClientEvent apipClientEvent) {
         this.apipClientEvent = apipClientEvent;
@@ -522,13 +500,13 @@ public abstract class FcClient {
     public Object requestByIds(RequestMethod requestMethod, String sn, String ver, String apiName, AuthType authType, String... ids) {
         Fcdsl fcdsl = new Fcdsl();
         fcdsl.addIds(ids);
-        return requestJsonByFcdsl(sn, ver, apiName, fcdsl, authType, null, requestMethod);
+        return requestJsonByFcdsl(sn, ver, apiName, fcdsl, authType, requestMethod);
     }
 
     public Object requestByFcdslOther(String sn, String ver, String apiName, Map<String, String> other, AuthType authType, RequestMethod requestMethod) {
         Fcdsl fcdsl = new Fcdsl();
         fcdsl.addOther(other);
-        return requestJsonByFcdsl(sn, ver, apiName, fcdsl, authType, null, requestMethod);
+        return requestJsonByFcdsl(sn, ver, apiName, fcdsl, authType, requestMethod);
     }
 
     public DiskClient getDiskClient() {

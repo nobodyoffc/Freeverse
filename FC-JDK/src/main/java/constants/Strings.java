@@ -21,7 +21,6 @@ public class Strings {
 
     public static final String ES_PASSWORD_CIPHER = "esPasswordCipher";
     public static final String ORDER_LAST_HEIGHT = "orderLastHeight";
-    public static final String ID_SESSION_NAME = "idSessionName";
     public static final String ACCOUNT = "account";
     public static final String WAITER = "waiter";
     public static final String ORDER_LAST_BLOCK_ID = "orderLastBlockId";
@@ -65,7 +64,6 @@ public class Strings {
     public static final String OP_RETURN_FILE_PATH = "opReturnFilePath";
     public static final String LISTEN_PATH = "listenPath";
     public static final String FIELDS = "fields";
-    public static final String SESSION_NAME = "sessionName";
     public static final String VIA = "via";
     public static final String TYPE = "type";
     public static final String CLOSED = "closed";

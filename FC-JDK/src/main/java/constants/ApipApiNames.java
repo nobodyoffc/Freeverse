@@ -51,9 +51,7 @@ public class ApipApiNames {
     public static final String DISK_CHECK = "check";
     public static final String DISK_LIST = "list";
 
-    public static final String SIGN_IN = "signIn";
     public static final String PING = "ping";
-    public static final String SIGN_IN_ECC = "signInEcc";
     public static final String GENERAL = "general";
     public static final String TOTALS = "totals";
     public static final String ENTITY_BY_IDS = "entityByIds";
@@ -241,7 +239,6 @@ public class ApipApiNames {
     public static final String SwapFidSearch = "swapFidSearch";
     public static final String SwapCashByIds = "swapCashByIds";
 
-    public static final String SING_IN = "signIn";
     public static final String SWAP = "_SWAP";
 
     // Common multi-coin API endpoints

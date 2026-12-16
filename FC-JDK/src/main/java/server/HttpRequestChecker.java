@@ -9,13 +9,11 @@ import config.Settings;
 import com.google.gson.Gson;
 import constants.CodeMessage;
 import core.crypto.CryptoDataByte;
-import data.fcData.FcSession;
 import data.fcData.ReplyBody;
 import data.fcData.Signature;
 import data.feipData.Service;
 import managers.*;
 import managers.Manager;
-import managers.SessionManager;
 import org.jetbrains.annotations.Nullable;
 import utils.Hex;
 import utils.http.AuthType;
@@ -47,8 +45,6 @@ public class HttpRequestChecker {
     private String fid;
     private String pubkey;
     private String via;
-    private String sessionName;
-    private String sessionKey;
     private Boolean isFreeRequest;
     private ReplyBody replyBody;
     private Integer nonce;
@@ -56,7 +52,6 @@ public class HttpRequestChecker {
     private final Settings settings;
     private final Service service;
     private final AccountManager accountHandler;
-    private final SessionManager sessionHandler;
     private final NonceManager nonceHandler;
     private final long windowTime;
 
@@ -79,7 +74,6 @@ public class HttpRequestChecker {
         else this.replyBody = replyBody;
 
         this.accountHandler = (AccountManager) settings.getManager(Manager.ManagerType.ACCOUNT);
-        this.sessionHandler = (SessionManager) settings.getManager(Manager.ManagerType.SESSION);
         this.nonceHandler = (NonceManager)settings.getManager(Manager.ManagerType.NONCE);
         this.service = settings.getService();
         Object windowTimeRaw = settings.getSettingMap().get(Settings.WINDOW_TIME);
@@ -109,91 +103,113 @@ public class HttpRequestChecker {
         }
 
         if(authType.equals(FC_SIGN_URL)|| authType.equals(FC_SIGN_BODY))
-            return checkSignBodyRequest(request, response, authType, sid, url, isForbidFreeApi);
+            return checkOpenRequest(request, response, authType, url, isForbidFreeApi);
 
         return checkEncryptedRequest(request, response, url, isForbidFreeApi);
     }
 
-    private boolean checkSignBodyRequest(HttpServletRequest request, HttpServletResponse response, AuthType authType, String sid, String url, boolean isForbidFreeApi) {
-        SignInfo signInfo = null;
-
-        setFreeRequest(false);
+    /**
+     * FC_SIGN_URL and FC_SIGN_BODY APIs: open to anyone, unless the server sets forbidFreeApi, when
+     * only encrypted requests are answered. (They used to take a session-key signature; no server
+     * creates sessions any more.) FC_SIGN_URL takes its query from the URL and leaves the body
+     * alone, so an upload streams through untouched; FC_SIGN_BODY reads a plain JSON body.
+     */
+    private boolean checkOpenRequest(HttpServletRequest request, HttpServletResponse response, AuthType authType, String url, boolean isForbidFreeApi) {
+        if (isForbidFreeApi) {
+            replyBody.replyHttp(CodeMessage.Code1034EncryptedRequestRequired, response);
+            return false;
+        }
+        setFreeRequest(true);
+        RequestBody body = null;
         if (authType.equals(FC_SIGN_URL)) {
-            signInfo = parseUrlSignInfo(request);
+            body = new RequestBody();
             try {
-                Fcdsl fcdsl = Fcdsl.urlParamsToFcdsl(url);
-                RequestBody requestBody = new RequestBody();
-                requestBody.setFcdsl(fcdsl);
-                setRequestBody(requestBody);
+                body.setFcdsl(Fcdsl.urlParamsToFcdsl(url));
             } catch (Exception e) {
                 replyBody.replyOtherErrorHttp(e.getMessage(), response);
                 return false;
             }
-        } else if (authType.equals(FC_SIGN_BODY)) {
-            signInfo = parseBodySignInfo(request);
-            setRequestBody(signInfo.requestBody);
+        } else {
+            try {
+                byte[] bytes = request.getInputStream().readAllBytes();
+                if (bytes.length > 0)
+                    body = new Gson().fromJson(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), RequestBody.class);
+            } catch (Exception ignore) {
+            }
         }
-
-        initializeRequestBodyAndNonce(signInfo);
+        if (body == null) body = new RequestBody();
+        if (body.getFcdsl() == null) body.setFcdsl(new Fcdsl());
+        setRequestBody(body);
+        if (body.getNonce() != null) {
+            replyBody.setNonce(body.getNonce());
+            this.nonce = body.getNonce();
+        }
+        if (body.getVia() != null) setVia(body.getVia());
         cleanupFcdslAfter();
-
-        if (signInfo == null) {
-            if (isForbidFreeApi) {
-                replyBody.replyOtherErrorHttp("Failed to check sign.", response);
-                return false;
-            } else return true;
-        }
-        if (signInfo.code != 0) {
-            if (isForbidFreeApi) {
-                replyBody.replyHttp(signInfo.code, response);
-                return false;
-            } else return true;
-        }
-        FcSession fcSession = sessionHandler.getSessionByName(signInfo.sessionName);
-        if (fcSession == null) {
-            if(isForbidFreeApi){
-                replyBody.replyHttp(CodeMessage.Code1009SessionTimeExpired, response);
-                return false;
-            }
-            return true;
-        }
-
-        String fid = fcSession.getUserId();
-        String sessionKey = fcSession.getKey();
-
-        setSessionName(signInfo.sessionName);
-        setSessionKey(sessionKey);
-        setFid(fid);
-
-        if(!validateBalanceAndNonce(fid, sid, signInfo.nonce, response)) return false;
-
-        byte[] bytesSigned;
-        if (authType.equals(FC_SIGN_URL)) bytesSigned = url.getBytes();
-        else bytesSigned = signInfo.requestBodyBytes;
-
-        if (!Signature.verifySha256SymSign(bytesSigned, Hex.fromHex(sessionKey),signInfo.sign)) {
-            replyBody.replyHttp(CodeMessage.Code1008BadSign, null, response);
-            return false;
-        }
-
-        if(!validateUrlAndTime(request, signInfo.url, url, signInfo.time, response, authType.equals(ENCRYPTED))) return false;
-
-        if (signInfo.via != null) setVia(signInfo.via);
-
-        if (authType.equals(FC_SIGN_URL)) {
-            Fcdsl fcdsl = Fcdsl.urlParamsToFcdsl(url);
-            if (fcdsl != null) {
-                RequestBody requestBody = new RequestBody();
-                requestBody.setFcdsl(fcdsl);
-                setRequestBody(requestBody);
-            }
-        }
-
-        // Recorded only now that the signature and time have passed, so a forged request cannot
-        // spend someone else's nonce.
-        if (!useNonce(signInfo.nonce, response)) return false;
-
         return true;
+    }
+
+    /**
+     * Opens an encrypted upload ({@link core.crypto.EncryptedUpload}) and runs the checks of any
+     * encrypted request on its request JSON: balance, nonce, time. The reply is encrypted back to
+     * the uploader. The file is in the returned {@code data} stream, which throws at its end if the
+     * body was changed on the way, so store from it in a way that discards the file on an exception.
+     *
+     * @return the opened upload, or null when a reply has already been sent.
+     */
+    public core.crypto.EncryptedUpload.Opened checkEncryptedUpload(HttpServletRequest request, HttpServletResponse response) {
+        this.authType = FREE; // plain replies until the sender is known
+        String url = HttpUtils.getEntireUrl(request);
+        if (url != null) setApiName(getApiNameFromUrl(url));
+        byte[] dealerPrikey = settings.decryptPrikey();
+        if (dealerPrikey == null) {
+            replyBody.replyHttp(CodeMessage.Code1020OtherError, "Failed to get dealer's private key.", response);
+            return null;
+        }
+
+        core.crypto.EncryptedUpload.Opened opened;
+        try {
+            opened = core.crypto.EncryptedUpload.open(request.getInputStream(), dealerPrikey);
+        } catch (core.crypto.EncryptedUpload.BadUploadException e) {
+            replyBody.replyHttp(CodeMessage.Code1029FailedToDecrypt, e.getMessage(), response);
+            return null;
+        } catch (IOException e) {
+            replyBody.replyHttp(CodeMessage.Code1020OtherError, "Failed to read the upload: " + e.getMessage(), response);
+            return null;
+        }
+
+        // From here on the sender is known: replies are encrypted to it.
+        this.authType = ENCRYPTED;
+        setPubkey(Hex.toHex(opened.senderPubkey));
+        setFid(KeyTools.pubkeyToFchAddr(opened.senderPubkey));
+
+        RequestBody body;
+        try {
+            body = new Gson().fromJson(new String(opened.requestJson, java.nio.charset.StandardCharsets.UTF_8), RequestBody.class);
+        } catch (Exception e) {
+            body = null;
+        }
+        if (body == null) {
+            replyBody.replyHttp(CodeMessage.Code1013BadRequest, "The request JSON of the upload is not valid.", response);
+            return null;
+        }
+        setRequestBody(body);
+        if (body.getNonce() != null) {
+            replyBody.setNonce(body.getNonce());
+            this.nonce = body.getNonce();
+        }
+
+        if (!validateBalanceAndNonce(fid, settings.getSid(), body.getNonce(), response)) return null;
+        if (!validateUrlAndTime(request, body.getUrl(), null, body.getTime(), response, false)) return null;
+        if (body.getVia() != null) setVia(body.getVia());
+        if (!useNonce(body.getNonce(), response)) return null;
+        return opened;
+    }
+
+    /** Whether this server refuses requests that don't say who sent them. */
+    public boolean isForbidFreeApi() {
+        Object v = settings.getSettingMap().get(Settings.FORBID_FREE_API);
+        return v != null && String.valueOf(v).equalsIgnoreCase(TRUE);
     }
 
     private boolean useNonce(Integer nonce, HttpServletResponse response) {
@@ -266,9 +282,7 @@ public class HttpRequestChecker {
 
         // Get the appropriate decryption key based on type
         byte[] decryptionKey = getDecryptionKey(cryptoDataByte, isForbidFreeApi, response);
-        if (decryptionKey == null) {
-            return !isForbidFreeApi;
-        }
+        if (decryptionKey == null) return false; // getDecryptionKey has replied
 
         // Decrypt the CryptoDataByte to get RequestBody
         Decryptor decryptor = new Decryptor();
@@ -315,26 +329,6 @@ public class HttpRequestChecker {
 
         return true;
     }
-
-    /**
-     * Initialize request body and nonce from SignInfo
-     */
-    private void initializeRequestBodyAndNonce(SignInfo signInfo) {
-        if (requestBody == null) {
-            setRequestBody(new RequestBody());
-            if(signInfo!=null) {
-                replyBody.setNonce(signInfo.nonce);
-                this.nonce = signInfo.nonce;
-            }
-        } else {
-            replyBody.setNonce(requestBody.getNonce());
-            this.nonce = requestBody.getNonce();
-        }
-
-        if (requestBody.getFcdsl() == null)
-            requestBody.setFcdsl(new Fcdsl());
-    }
-
     /**
      * Clean up empty 'after' field in FCDSL
      */
@@ -419,25 +413,9 @@ public class HttpRequestChecker {
         }
 
         if (encryptType == core.crypto.EncryptType.Symkey) {
-            byte[] keyName = cryptoDataByte.getKeyName();
-            if (keyName == null) {
-                replyBody.replyHttp(CodeMessage.Code1020OtherError, "KeyName is missing for Symkey encryption.", response);
-                return null;
-            }
-
-            String sessionName = utils.Hex.toHex(keyName);
-            FcSession fcSession = sessionHandler.getSessionByName(sessionName);
-            if (fcSession == null) {
-                if (isForbidFreeApi) {
-                    replyBody.replyHttp(CodeMessage.Code1009SessionTimeExpired, response);
-                }
-                return null;
-            }
-
-            setSessionName(sessionName);
-            setSessionKey(fcSession.getKey());
-            setFid(fcSession.getUserId());
-            return fcSession.getKeyBytes();
+            // Symkey requests were encrypted with a session key; no server creates sessions any more.
+            replyBody.replyHttp(CodeMessage.Code1029FailedToDecrypt, "Session-key (Symkey) requests are no longer supported. Encrypt to the dealer with AsyTwoWay.", response);
+            return null;
         } else if (encryptType == core.crypto.EncryptType.AsyOneWay || encryptType == core.crypto.EncryptType.AsyTwoWay) {
             String dealerFid = service.getDealer();
             if (dealerFid == null) {
@@ -500,79 +478,6 @@ public class HttpRequestChecker {
 
         return requestBody;
     }
-
-    private void checkNewSessionKey(RequestBody requestBody) {
-        String newSessionKey = requestBody.getSymkey();
-
-        if(newSessionKey!=null) {
-            SessionManager sessionHandler = (SessionManager) settings.getManager(Manager.ManagerType.SESSION);
-            sessionHandler.updateSession(newSessionKey,fid,pubkey);
-            if(requestBody.getSymkey()!=null){
-                replyBody.setSymkey(newSessionKey);
-            }
-        }
-    }
-
-    private  SignInfo parseUrlSignInfo(HttpServletRequest request) {
-        int code=0;
-        String nonceStr = request.getParameter(NONCE);
-        if(nonceStr==null){
-            code = CodeMessage.Code1018NonceMissed;
-            return new SignInfo(code, null, 0,0,null,null, null, null, null);
-        }
-        int nonce = Integer.parseInt(nonceStr);
-
-        String timeStr = request.getParameter(TIME);
-        if(timeStr==null) {
-            code = CodeMessage.Code1019TimeMissed;
-            return new SignInfo(code, null, 0,0,null,null, null, null, null);
-        }
-        long time = Long.parseLong(timeStr);
-
-        String via = request.getParameter(VIA);
-
-        String sign = request.getHeader(CodeMessage.SignInHeader);
-        if(sign==null) {
-            code = CodeMessage.Code1000SignMissed;
-            return new SignInfo(code, null, 0,0,null,null, null, null, null);
-        }
-
-        String sessionName = request.getHeader(CodeMessage.SessionNameInHeader);
-        if(sessionName==null) {
-            code = CodeMessage.Code1002SessionNameMissed;
-            return new SignInfo(code, null, 0,0,null,null, null, null, null);
-        }
-
-        return new SignInfo(code, null, nonce,time,via,sign, sessionName, null, null);
-    }
-
-    private  SignInfo parseBodySignInfo(HttpServletRequest request) {
-        RequestBody requestBody = null;
-        byte[] requestBodyBytes = null;
-        try {
-            requestBodyBytes = request.getInputStream().readAllBytes();
-        } catch (IOException ignore) {
-        }
-        if (requestBodyBytes != null) {
-            String requestDataJson = new String(requestBodyBytes);
-            try {
-                requestBody = new Gson().fromJson(requestDataJson, RequestBody.class);
-            }catch(Exception ignore){}
-        }
-
-        boolean forbidFreeRequest = String.valueOf(settings.getSettingMap().get(Settings.FORBID_FREE_API)).equalsIgnoreCase(TRUE);
-
-        if(requestBody == null)return new SignInfo(CodeMessage.Code1003BodyMissed, null, 0,0,null,null, null, null, null);
-        if(requestBody.getNonce()==null&& forbidFreeRequest)return new SignInfo(CodeMessage.Code1018NonceMissed, null, 0,0,null,null, null, null,null);
-        if(requestBody.getTime()==null&& forbidFreeRequest)return new SignInfo(CodeMessage.Code1019TimeMissed, null, 0,0,null,null, null, null,null);
-        //URL check removed — encrypted body makes URL validation redundant
-        if(request.getHeader(SIGN)==null && forbidFreeRequest)
-            return new SignInfo(CodeMessage.Code1000SignMissed, null, 0,0,null,null, null, null, null);
-        if(request.getHeader(SESSION_NAME)==null && forbidFreeRequest)
-            return new SignInfo(CodeMessage.Code1002SessionNameMissed, null, 0,0,null,null, null, null, null);
-        return new SignInfo(CodeMessage.Code0Success, requestBody.getUrl(),requestBody.getNonce(), requestBody.getTime(), requestBody.getVia(), request.getHeader(SIGN),request.getHeader(SESSION_NAME), requestBodyBytes, requestBody);
-    }
-
 
     private  Boolean checkForbidFree()   {
         try {
@@ -658,22 +563,6 @@ public class HttpRequestChecker {
         this.via = via;
     }
 
-    public String getSessionName() {
-        return sessionName;
-    }
-
-    public void setSessionName(String sessionName) {
-        this.sessionName = sessionName;
-    }
-
-    public String getSessionKey() {
-        return sessionKey;
-    }
-
-    public void setSessionKey(String sessionKey) {
-        this.sessionKey = sessionKey;
-    }
-
     public Boolean getFreeRequest() {
         return isFreeRequest;
     }
@@ -688,10 +577,6 @@ public class HttpRequestChecker {
 
     public void setApiName(String apiName) {
         this.apiName = apiName;
-    }
-
-    private record SignInfo(int code, String url, int nonce, long time, String via, String sign, String sessionName,
-                            byte[] requestBodyBytes, RequestBody requestBody){
     }
 
     public ReplyBody getReplyBody() {

@@ -72,9 +72,6 @@ public class StartApipClient {
 
         Menu menu = new Menu("Apip Client", () -> {
             BytesUtils.clearByteArray(settings.getSymkey());
-            if(apipClient != null && apipClient.getSessionKey() != null) {
-                BytesUtils.clearByteArray(apipClient.getSessionKey());
-            }
         });
         menu.add("Example", () -> showExample());
         menu.add("BasicAPIs", () -> basicApi());
@@ -1795,7 +1792,7 @@ public class StartApipClient {
         String fileName = inputString(br, "Input the local file path to " + label + ":");
         if (fileName == null || fileName.isEmpty()) return;
         System.out.println("Requesting disk " + label + "...");
-        apipClient.requestJsonByFile(ApipApiNames.DISK_SN, VER_1, apiName, null, null, fileName);
+        apipClient.requestJsonByFile(ApipApiNames.DISK_SN, VER_1, apiName, null, fileName);
         JsonUtils.printJson(apipClient.getFcClientEvent().getResponseBody());
         Menu.anyKeyToContinue(br);
     }
@@ -1863,7 +1860,7 @@ public class StartApipClient {
             }
 
             System.out.println(progress + "Uploading (" + label + "): " + relativePath + " (" + file.length() + " bytes)");
-            apipClient.requestJsonByFile(ApipApiNames.DISK_SN, VER_1, apiName, null, null, file.getAbsolutePath());
+            apipClient.requestJsonByFile(ApipApiNames.DISK_SN, VER_1, apiName, null, file.getAbsolutePath());
             ReplyBody replyBody = apipClient.getFcClientEvent().getResponseBody();
             if (replyBody != null && replyBody.getCode() != null && replyBody.getCode() == 0) {
                 didMap.put(relativePath, did);
@@ -1931,7 +1928,7 @@ public class StartApipClient {
 
         System.out.println("Requesting disk get...");
         Object savedFileName = apipClient.requestFile(ApipApiNames.DISK_SN, VER_1, ApipApiNames.DISK_GET,
-                fcdsl, did, localPath, AuthType.ENCRYPTED, null, RequestMethod.POST);
+                fcdsl, did, localPath, AuthType.ENCRYPTED, RequestMethod.POST);
         if (savedFileName == null) {
             JsonUtils.printJson(apipClient.getFcClientEvent().getResponseBody());
         } else {
@@ -1958,7 +1955,7 @@ public class StartApipClient {
         if (fcdsl == null) return;
         System.out.println("Requesting disk list...");
         apipClient.requestJsonByFcdsl(ApipApiNames.DISK_SN, VER_1, ApipApiNames.DISK_LIST,
-                fcdsl, AuthType.ENCRYPTED, null, RequestMethod.POST);
+                fcdsl, AuthType.ENCRYPTED, RequestMethod.POST);
         JsonUtils.printJson(apipClient.getFcClientEvent().getResponseBody());
         Menu.anyKeyToContinue(br);
     }

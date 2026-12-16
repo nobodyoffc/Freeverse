@@ -49,7 +49,7 @@ public class DiskClient extends FcClient {
         Map<String,String> paramMap= new HashMap<>();
         paramMap.put(DID,did);
         fcdsl.setOther(paramMap);
-        Object data = requestFile(ApipApi.VER_1, DiskApiNames.GET, fcdsl, did, localPath, authType, sessionKey, method);
+        Object data = requestFile(ApipApi.VER_1, DiskApiNames.GET, fcdsl, did, localPath, authType, method);
         return (String)data;
     }
 
@@ -61,7 +61,7 @@ public class DiskClient extends FcClient {
     }
 
     public List<DiskItem> list(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(VER_1, DiskApiNames.LIST,fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(VER_1, DiskApiNames.LIST,fcdsl, authType, requestMethod);
         return objectToList(data, DiskItem.class);
     }
     public List<DiskItem> list(RequestMethod method, AuthType authType, int size, String sort, String order, String[] last) {
@@ -92,17 +92,16 @@ public class DiskClient extends FcClient {
     }
 
     public String put(String fileName) {
-        Object data = requestJsonByFile(ApipApi.VER_1, DiskApiNames.PUT,null,sessionKey,fileName);
+        Object data = requestJsonByFile(ApipApi.VER_1, DiskApiNames.PUT,null,fileName);
         return replyPut(fileName, data);
     }
     public String carve(String fileName) {
-        Object data = requestJsonByFile( ApipApi.VER_1, CARVE,null,sessionKey,fileName);
+        Object data = requestJsonByFile( ApipApi.VER_1, CARVE,null,fileName);
         return replyPut(fileName, data);
     }
 
     @Nullable
     private String replyPut(String fileName, Object data) {
-        if(sessionFreshen) data = checkResult();
         if(data ==null) return null;
         Map<String, String> stringStringMap = ObjectUtils.objectToMap(data, String.class, String.class);
         if(stringStringMap==null || stringStringMap.size()==0){

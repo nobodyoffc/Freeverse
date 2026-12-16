@@ -254,7 +254,6 @@ public abstract class Manager<T extends FcEntity>{
             MAIL,
             SECRET,
             ROOM,
-            SESSION,
             NONCE,
             MEMPOOL,
             WEBHOOK,

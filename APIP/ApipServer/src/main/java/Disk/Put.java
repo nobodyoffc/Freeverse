@@ -1,6 +1,7 @@
 package Disk;
 
 import config.Settings;
+import core.crypto.EncryptedUpload;
 import constants.ApipApiNames;
 import constants.CodeMessage;
 import data.fcData.DiskItem;
@@ -20,8 +21,10 @@ import java.io.InputStream;
 /**
  * DISK PUT: store a file with an expiration (dataLifeDays), returning its DiskItem.
  *
- * <p>Uses {@code FC_SIGN_URL} auth so the raw octet-stream body is left intact for
- * the servlet to stream to disk. Storage is handled by {@link FapiDiskHandler} via
+ * <p>Takes either a plain file body (open unless the server sets {@code forbidFreeApi}) or an
+ * upload encrypted to the dealer ({@link EncryptedUpload}, Content-Type
+ * {@value EncryptedUpload#CONTENT_TYPE}), which identifies and charges the uploader. Both are
+ * streamed to disk. Storage is handled by {@link FapiDiskHandler} via
  * {@link DiskStore} (no {@code DiskManager}).
  */
 @WebServlet(name = ApipApiNames.DISK_PUT + "_DISK",
@@ -44,15 +47,31 @@ public class Put extends HttpServlet {
         ReplyBody replier = new ReplyBody(settings);
 
         HttpRequestChecker httpRequestChecker = new HttpRequestChecker(settings, replier);
-        if (!httpRequestChecker.checkRequestHttp(request, response, AuthType.FC_SIGN_URL))
-            return;
+        InputStream data;
+        String contentType = request.getContentType();
+        if (contentType != null && contentType.startsWith(EncryptedUpload.CONTENT_TYPE)) {
+            // Encrypted to the dealer: the uploader is known and charged, and the reply is encrypted.
+            EncryptedUpload.Opened opened = httpRequestChecker.checkEncryptedUpload(request, response);
+            if (opened == null) return;
+            data = opened.data;
+        } else {
+            // A plain file body: open unless the server sets forbidFreeApi.
+            if (!httpRequestChecker.checkRequestHttp(request, response, AuthType.FC_SIGN_URL))
+                return;
+            data = request.getInputStream();
+        }
 
         FapiDiskHandler diskHandler = DiskStore.handler();
         long dataLifeDays = DiskStore.defaultDataLifeDays();
 
         DiskItem diskItem;
-        try (InputStream inputStream = request.getInputStream()) {
-            diskItem = diskHandler.storeFromStream(inputStream, request.getContentLengthLong(), permanent, dataLifeDays);
+        try (InputStream inputStream = data) {
+            // An encrypted upload's stream throws at its end if the body was changed, and
+            // storeFromStream then discards the file it was writing.
+            diskItem = diskHandler.storeFromStream(inputStream, -1, permanent, dataLifeDays);
+        } catch (EncryptedUpload.BadUploadException e) {
+            replier.replyHttp(CodeMessage.Code1029FailedToDecrypt, e.getMessage(), response);
+            return;
         } catch (IllegalArgumentException e) {
             replier.replyOtherErrorHttp("File content is required.", response);
             return;

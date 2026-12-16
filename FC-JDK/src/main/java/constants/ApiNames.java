@@ -255,7 +255,7 @@ public class ApiNames {
     static {
 
         OpenAPIs = new String[]{
-                Ping, GetService, SignIn, SignInEcc, Totals
+                Ping, GetService, Totals
         };
         FcdslAPIs = new String[]{General};
 
@@ -333,11 +333,11 @@ public class ApiNames {
 
         ApipAPIs = ApipApiList.toArray(new String[0]);
         DiskAPIs = new String[]{
-                Put, Get, Check, LIST, Ping, SignIn, SignInEcc, WebhookPoint
+                Put, Get, Check, LIST, Ping, WebhookPoint
         };
         
         DockAPIs = new String[]{
-                DockPut, DockGet, DockList, DockCheck, DockDelete, DockExtend, Ping, SignIn, SignInEcc
+                DockPut, DockGet, DockList, DockCheck, DockDelete, DockExtend, Ping
         };
         EndpointAPIs = new String[]{
                 TotalSupply,Circulating,Richlist,FreecashInfo
@@ -357,8 +357,6 @@ public class ApiNames {
         freeApiList.add(ApiNames.GetFidCid);
         freeApiList.add(ApiNames.GetServices);
 
-        DiskApiList.add(SignIn);
-        DiskApiList.add(SignInEcc);
         DiskApiList.add(Put);
         DiskApiList.add(Get);
         DiskApiList.add(Check);
@@ -390,8 +388,6 @@ public class ApiNames {
 
     static {
 
-        ApiNames.apiList.add(ApiNames.SignIn);
-        ApiNames.apiList.add(ApiNames.SignInEcc);
         ApiNames.apiList.add(ApiNames.General);
         ApiNames.apiList.add(ApiNames.Totals);
 

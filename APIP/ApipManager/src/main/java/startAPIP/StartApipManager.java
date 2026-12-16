@@ -76,7 +76,6 @@ StartApipManager {
 		modules.add(new data.fcData.Module(Manager.class.getSimpleName(), Manager.ManagerType.CASH.name()));
 		modules.add(new data.fcData.Module(Manager.class.getSimpleName(), Manager.ManagerType.ACCOUNT.name()));
 		modules.add(new data.fcData.Module(Manager.class.getSimpleName(), Manager.ManagerType.NONCE.name()));
-		modules.add(new data.fcData.Module(Manager.class.getSimpleName(), Manager.ManagerType.SESSION.name()));
 		modules.add(new data.fcData.Module(Manager.class.getSimpleName(), Manager.ManagerType.WEBHOOK.name()));
 
 		Map<String,Object>  settingMap = new HashMap<> ();

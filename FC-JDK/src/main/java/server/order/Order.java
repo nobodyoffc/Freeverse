@@ -87,12 +87,6 @@ public class Order {
         map.put(FieldNames.IDS,fidList);
         String hookUserId = apipClient.subscribeWebhook(hookMethod, map, endpoint);
         if(hookUserId!=null){
-            try(Jedis jedis = jedisPool.getResource()){
-                jedis.select(1);
-                String sessionName = apipAccount.getSession().getId();
-                jedis.hset(sessionName, FieldNames.SESSION_KEY, Hex.toHex(apipClient.getSessionKey()));
-                jedis.hset(sessionName, hookMethod+"_"+HOOK_USER_ID,hookUserId);
-            }
             System.out.println("Webhook is subscribed:"+hookUserId);
             return true;
         }

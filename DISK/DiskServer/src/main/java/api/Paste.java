@@ -36,14 +36,15 @@ public class Paste extends HttpServlet {
             return;
         }
 
-        String sessionName = httpRequestChecker.getSessionName();
-        if (sessionName == null) {
-            replier.replyHttp(CodeMessage.Code1002SessionNameMissed, response);
+        // The clipboard belongs to the requester's FID, which only an encrypted POST carries.
+        String fid = httpRequestChecker.getFid();
+        if (fid == null) {
+            replier.replyHttp(CodeMessage.Code1034EncryptedRequestRequired, response);
             return;
         }
 
         // Retrieve from Redis
-        retrieveFromRedis(sessionName, replier, response);
+        retrieveFromRedis(fid, replier, response);
     }
 
     @Override
@@ -58,24 +59,25 @@ public class Paste extends HttpServlet {
             return;
         }
 
-        String sessionName = httpRequestChecker.getSessionName();
-        if (sessionName == null) {
-            replier.replyHttp(CodeMessage.Code1002SessionNameMissed, response);
+        // The clipboard belongs to the requester's FID, which only an encrypted POST carries.
+        String fid = httpRequestChecker.getFid();
+        if (fid == null) {
+            replier.replyHttp(CodeMessage.Code1034EncryptedRequestRequired, response);
             return;
         }
 
         // Retrieve from Redis
-        retrieveFromRedis(sessionName, replier, response);
+        retrieveFromRedis(fid, replier, response);
     }
 
-    private void retrieveFromRedis(String sessionName, ReplyBody replier, HttpServletResponse response) throws IOException {
+    private void retrieveFromRedis(String fid, ReplyBody replier, HttpServletResponse response) throws IOException {
         JedisPool jedisPool = (JedisPool) settings.getClient(ServiceType.REDIS);
         if (jedisPool == null) {
             replier.replyOtherErrorHttp("Redis service is not available.", response);
             return;
         }
 
-        String redisKey = settings.getSid() + "_clipboard_" + sessionName;
+        String redisKey = settings.getSid() + "_clipboard_" + fid;
 
         try (Jedis jedis = jedisPool.getResource()) {
             String data = jedis.get(redisKey);

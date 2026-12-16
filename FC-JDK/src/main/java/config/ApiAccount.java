@@ -3,7 +3,6 @@ package config;
 import core.crypto.*;
 import data.fcData.CidInfo;
 import clients.*;
-import data.fcData.FcSession;
 import data.fchData.Cash;
 import data.feipData.ServiceType;
 import fapi.client.FapiClient;
@@ -56,10 +55,8 @@ public class ApiAccount {
     private String passwordCipher;
     private String userPubkey;
     private String userPrikeyCipher;
-    private FcSession fcSession;
     private Double minPayment;
     private Map<String,Double> payments;
-    private transient byte[] sessionKey;
     private transient Service service;
     private String apiUrl;
     private String via;
@@ -279,17 +276,7 @@ public class ApiAccount {
             if(br!=null)inputPrikeyCipher(symkey,br,cidInfoMap);
             else return null;
         }
-//
-//        byte[] sessionKey1 =
-//                checkSessionKey(symkey, apiProvider.getType(), br);
-//
-//        if(sessionKey1==null) {
-//            System.out.println("Failed to connect Disk server.");
-//            return null;
-//        }
-//
-//        sessionKey = sessionKey1;
-//        diskClient.setSessionKey(sessionKey);
+
         client = diskClient;
 
         log.debug("Connected to the Disk service: " + providerId + " on " + apiUrl);
@@ -358,8 +345,6 @@ public class ApiAccount {
 
         ApiAccount apiAccount = readApipAccountFromFile();
 
-        byte[] sessionKey;
-
         if (apiAccount == null) {
             apiAccount = createApipAccount(br, symkey);
             if (apiAccount == null) return null;
@@ -381,17 +366,11 @@ public class ApiAccount {
             revised = true;
         }
 
-        if (apiAccount.fcSession.getKeyCipher() == null) {
-//            sessionKey = apiAccount.freshSessionKey(symkey, Service.ServiceType.APIP, SignInMode.NORMAL, null);
-//            if (sessionKey == null) return null;
-//            revised = true;
-
-            Object result = ((ApipClient)apiAccount.getClient()).ping(VER_1, RequestMethod.POST, AuthType.ENCRYPTED, ServiceType.APIP);
-            if(result!=null) {
-                System.out.println("OK! " + result + " KB/requests are available.");
-            }else
-                System.out.println("Failed to connect server:"+apiAccount.apiUrl);
-        }
+        Object result = ((ApipClient)apiAccount.getClient()).ping(VER_1, RequestMethod.POST, AuthType.ENCRYPTED, ServiceType.APIP);
+        if(result!=null) {
+            System.out.println("OK! " + result + " KB/requests are available.");
+        }else
+            System.out.println("Failed to connect server:"+apiAccount.apiUrl);
 
         if (revised) writeApipParamsToFile(apiAccount, APIP_Account_JSON);
 
@@ -400,7 +379,6 @@ public class ApiAccount {
 
     @Nullable
     public static ApiAccount createApipAccount(BufferedReader br, byte[] symkey) {
-        byte[] sessionKey;
         ApiAccount apiAccount = new ApiAccount();
 
         System.out.println("Input the urlHead of the APIP service. Enter to set as 'https://cid.cash/APIP':");
@@ -564,8 +542,6 @@ public class ApiAccount {
                     inputUserId(br);
                     inputPasswordCipher(symkey, br);
                     inputPasswordCipher(symkey, br);
-                    inputSessionName(br);
-                    inputSessionKeyCipher(symkey, br);
                 }
             }
             this.id = makeApiAccountId(providerId,this.userName);
@@ -620,8 +596,6 @@ public class ApiAccount {
             this.passwordCipher = updateKeyCipher(br, "user's passwordCipher", this.passwordCipher,symkey);
             this.userPrikeyCipher = updateKeyCipher(br, "userPrikeyCipher", this.userPrikeyCipher,symkey);
             this.userPubkey = makePubkey(this.userPrikeyCipher,symkey);
-            this.fcSession.setId(promptAndUpdate(br, "sessionName", this.fcSession.getId()));
-            this.fcSession.setKeyCipher(updateKeyCipher(br, "sessionKeyCipher", this.fcSession.getKeyCipher(),symkey));
 
             this.via = promptAndUpdate(br, "via", this.via);
             this.id = makeApiAccountId(providerId,this.userName);
@@ -697,14 +671,6 @@ public class ApiAccount {
                     System.out.println("Wrong input. Try again.");
                 }
             }
-    }
-
-    private void inputSessionName(BufferedReader br) throws IOException {
-        this.fcSession.setId(Inputer.promptAndSet(br, "sessionName", this.fcSession.getId()));
-    }
-
-    private void inputSessionKeyCipher(byte[] symkey, BufferedReader br) throws IOException {
-        this.fcSession.setKeyCipher(inputKeyCipher(br, "sessionKeyCipher", symkey));
     }
 
     public static String inputKeyCipher(BufferedReader br, String keyName, byte[]symkey) {
@@ -1057,71 +1023,6 @@ public class ApiAccount {
         }
         return apiProvider;
     }
-//
-//    private byte[] checkSessionKey(byte[] symkey, Service.ServiceType type, BufferedReader br) {
-//        if(this.fcSession ==null)this.fcSession = new FcSession();
-//        if (this.fcSession.getKeyCipher()== null) {
-//            this.sessionKey=freshSessionKey(symkey, type, SignInMode.NORMAL, br);
-//        } else {
-//            this.sessionKey =decryptSessionKey(fcSession.getKeyCipher(),symkey);
-//        }
-//        if (this.sessionKey==null || this.sessionKey.length==0) {
-//            this.sessionKey=freshSessionKey(symkey, type, SignInMode.NORMAL, br);
-//            if(this.sessionKey==null){
-//                log.debug("Failed to get sessionKey for "+type+" service.");
-//                System.out.println("Failed to get sessionKey for API account"+this.getId()+" of API provider "+service.getId()+".");
-//                return null;
-//            }
-//        }
-//        //test the client
-//        FcClient fcClient1 = (FcClient) client;
-//
-//        fcClient1.setSessionKey(sessionKey);
-//        try {
-//            boolean allowFreeRequest = (boolean) fcClient1.ping(VER_1, RequestMethod.GET, AuthType.FREE, type);
-//            if (Settings.freeApiListMap != null) ((FcClient) client).setAllowFreeRequest(allowFreeRequest);
-//            Object rest = fcClient1.ping(VER_1, RequestMethod.POST, AuthType.SYMKEY_ENCRYPT, null);
-//            if (rest != null) {
-//                System.out.println((Long) rest + " KB/requests are available on " + apiUrl);
-//                return sessionKey;
-//            } else return null;
-//        }catch (Exception e){
-//            return null;
-//        }
-//    }
-//
-//    public byte[] freshSessionKey(byte[] symkey, Service.ServiceType type, SignInMode mode, BufferedReader br) {
-//        System.out.println("Fresh the sessionKey of the "+type+" service...");
-//
-//        FcSession fcSession;
-//        switch (type){
-//            case APIP -> {
-//                ApipClient apipClient = (ApipClient) client;
-//                fcSession = apipClient.signIn(mode, br);
-//            }
-//            case DISK -> {
-//                DiskClient diskClient = (DiskClient) client;
-//                fcSession = diskClient.signIn(mode, br);
-//            }
-//            case TALK -> {
-//                ClientTalk clientTalk = (ClientTalk) client;
-//                apipSession = clientTalk.signInEcc(this, mode,symkey);
-//            }
-//            default -> {
-//                byte[] prikey = decryptUserPrikey(userPrikeyCipher,symkey);
-//                if(prikey==null)return null;
-//                FcClient fcClient1 = (FcClient)client;
-//                fcSession = fcClient1.signIn(mode, null);
-//                BytesUtils.clearByteArray(prikey);
-//            }
-//        }
-//
-//        if (fcSession == null) return null;
-//        this.sessionKey = Hex.fromHex(fcSession.getKey());
-//
-//        fcSession.setKey(null);
-//        return sessionKey;
-//    }
 
     public void inputApiUrl(BufferedReader br) {
         System.out.println("Input the urlHead of the APIP service. Enter to set as '" + DEFAULT_APIP_SERVER + "':");
@@ -1160,13 +1061,6 @@ public class ApiAccount {
             System.out.println("Error: " + cryptoDataByte.getMessage());
             return null;
         }
-        return cryptoDataByte.getData();
-    }
-
-    public static byte[] decryptSessionKey(String sessionKeyCipher, byte[] symkey) {
-        Decryptor decryptor = new Decryptor();
-        CryptoDataByte cryptoDataByte = decryptor.decryptJsonBySymkey(sessionKeyCipher,symkey);
-        if(cryptoDataByte.getCode()==null || cryptoDataByte.getCode()!=0)return null;
         return cryptoDataByte.getData();
     }
 
@@ -1275,14 +1169,6 @@ public class ApiAccount {
         this.apiUrl = apiUrl;
     }
 
-    public byte[] getSessionKey() {
-        return sessionKey;
-    }
-
-    public void setSessionKey(byte[] sessionKey) {
-        this.sessionKey = sessionKey;
-    }
-
     public byte[] getPassword() {
         return password;
     }
@@ -1314,14 +1200,6 @@ public class ApiAccount {
 
     public void setApipClient(ApipClient apipClient) {
         this.apipClient = apipClient;
-    }
-
-    public FcSession getSession() {
-        return fcSession;
-    }
-
-    public void setSession(FcSession fcSession) {
-        this.fcSession = fcSession;
     }
 
     public String getUserPubkey() {

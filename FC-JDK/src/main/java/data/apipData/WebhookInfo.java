@@ -16,7 +16,6 @@ public class WebhookInfo {  //for webhook users to mark different webhook servic
     private String sid;
     private String url;
     private String receiveUrl;
-    private byte[] sessionKey;
     private Object request;
     private Object response;
 
@@ -177,14 +176,6 @@ public class WebhookInfo {  //for webhook users to mark different webhook servic
 
     public void setReceiveUrl(String receiveUrl) {
         this.receiveUrl = receiveUrl;
-    }
-
-    public byte[] getSessionKey() {
-        return sessionKey;
-    }
-
-    public void setSessionKey(byte[] sessionKey) {
-        this.sessionKey = sessionKey;
     }
 
     public Object getRequest() {

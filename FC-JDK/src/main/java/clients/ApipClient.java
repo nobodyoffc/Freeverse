@@ -92,7 +92,7 @@ public class ApipClient extends FcClient {
 
     public Map<String, String> totals(RequestMethod requestMethod, AuthType authType) {
         //Request
-        Object data =requestJsonByFcdsl(TOTALS, VER_1, null,authType,sessionKey, requestMethod);
+        Object data =requestJsonByFcdsl(TOTALS, VER_1, null,authType, requestMethod);
         return ObjectUtils.objectToMap(data,String.class,String.class);
     }
     public Long bestHeight() {
@@ -124,17 +124,17 @@ public class ApipClient extends FcClient {
         return requestByFcdslOther(sn, ver, name, other, authType1,requestMethod);
     }
 
-    private Object requestJsonByFcdsl(ApipApi api, String ver, Fcdsl fcdsl, AuthType authType1, byte[] authKey, RequestMethod requestMethod) {
+    private Object requestJsonByFcdsl(ApipApi api, String ver, Fcdsl fcdsl, AuthType authType1, RequestMethod requestMethod) {
         String sn = api.getSn();
         String name = api.getName();
-        return requestJsonByFcdsl(sn, ver, name, fcdsl, authType1,authKey, requestMethod);
+        return requestJsonByFcdsl(sn, ver, name, fcdsl, authType1, requestMethod);
     }
 
 
-    public Object requestBytes(ApipApi api, String ver, ApipClientEvent.RequestBodyType requestBodyType, @javax.annotation.Nullable Fcdsl fcdsl, @javax.annotation.Nullable Map<String,String> paramMap, AuthType authType, @javax.annotation.Nullable byte[] authKey, RequestMethod httpMethod){
+    public Object requestBytes(ApipApi api, String ver, ApipClientEvent.RequestBodyType requestBodyType, @javax.annotation.Nullable Fcdsl fcdsl, @javax.annotation.Nullable Map<String,String> paramMap, AuthType authType, RequestMethod httpMethod){
         String sn = api.getSn();
         String name = api.getName();
-        return requestBytes(sn,ver,name, requestBodyType,fcdsl,paramMap,authType,authKey,httpMethod);
+        return requestBytes(sn,ver,name, requestBodyType,fcdsl,paramMap,authType,httpMethod);
     }
 
     public Object requestByIds(ApipApi api, String ver, RequestMethod requestMethod, AuthType authType, String... ids) {
@@ -145,7 +145,7 @@ public class ApipClient extends FcClient {
 
     public ReplyBody general(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType) {
         //Request
-        requestJsonByFcdsl(GENERAL, VER_1, fcdsl,authType,sessionKey, requestMethod);
+        requestJsonByFcdsl(GENERAL, VER_1, fcdsl,authType, requestMethod);
         return apipClientEvent.getResponseBody();
     }
 
@@ -171,7 +171,7 @@ public class ApipClient extends FcClient {
         Fcdsl fcdsl = new Fcdsl();
         fcdsl.addNewQuery().addNewTerms().addNewFields(Strings.HEIGHT).addNewValues(heights);
 
-        Object data = requestJsonByFcdsl(BLOCK_BY_HEIGHTS, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(BLOCK_BY_HEIGHTS, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToMap(data,String.class,Block.class);
     }
@@ -192,7 +192,7 @@ public class ApipClient extends FcClient {
 
     public List<Block> blockSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         try {
-            Object data = requestJsonByFcdsl(BLOCK_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+            Object data = requestJsonByFcdsl(BLOCK_SEARCH, VER_1, fcdsl, authType, requestMethod);
             
             if(data == null) {
                 System.out.println("Received null response from server");
@@ -227,7 +227,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<Cash> cashValid(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(CASH_VALID, VER_1, fcdsl,authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(CASH_VALID, VER_1, fcdsl,authType, requestMethod);
         return objectToList(data, Cash.class);
     }
 
@@ -237,7 +237,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<Cash> cashSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(CASH_SEARCH, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(CASH_SEARCH, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data, Cash.class);
     }
     public List<Utxo> getUtxo(String id, double amount, RequestMethod requestMethod, AuthType authType){
@@ -245,7 +245,7 @@ public class ApipClient extends FcClient {
         fcdsl.addNewQuery().addNewTerms().addNewFields(FID).addNewValues(id);
         Fcdsl.setSingleOtherMap(fcdsl, AMOUNT, String.valueOf(amount));
 
-        Object data = requestJsonByFcdsl(GET_UTXO, VER_1, fcdsl,authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(GET_UTXO, VER_1, fcdsl,authType, requestMethod);
         return objectToList(data,Utxo.class);
     }
 
@@ -255,7 +255,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<OpReturn> opReturnSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(OP_RETURN_SEARCH, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(OP_RETURN_SEARCH, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data,OpReturn.class);
     }
 
@@ -264,7 +264,7 @@ public class ApipClient extends FcClient {
         return objectToMap(data,String.class, Multisig.class);
     }
     public List<Multisig> multisigSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(MULTISIG_SEARCH, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(MULTISIG_SEARCH, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data, Multisig.class);
     }
 
@@ -273,7 +273,7 @@ public class ApipClient extends FcClient {
         return objectToMap(data,String.class, P2SH.class);
     }
     public List<P2SH> p2shSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(P2SH_SEARCH, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(P2SH_SEARCH, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data, P2SH.class);
     }
 
@@ -283,13 +283,13 @@ public class ApipClient extends FcClient {
     }
 
     public List<Tx> txSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(TX_SEARCH, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TX_SEARCH, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data,Tx.class);
     }
 
     public List<FidTxMask>  txByFid(String fid, int size, String[] last, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl =txByFidQuery(fid, size, last);
-        Object data = requestJsonByFcdsl(TX_BY_FID, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TX_BY_FID, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data, FidTxMask.class);
     }
     public static Fcdsl txByFidQuery(String fid, int size, @javax.annotation.Nullable String[] last){
@@ -427,21 +427,21 @@ public class ApipClient extends FcClient {
     }
 
     public List<Freer> freerSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(FREER_SEARCH, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(FREER_SEARCH, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data, Freer.class);
     }
     public List<FreerHist> freerHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsFilter(fcdsl, SN, "3");
         if (fcdsl == null) return null;
 
-        Object data = requestJsonByFcdsl(FREER_HISTORY, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(FREER_HISTORY, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data, FreerHist.class);
     }
 
     public Map<String, String[]> fidCidSeek(String searchStr, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         fcdsl.addNewQuery().addNewPart().addNewFields(ID,CID).addNewValue(searchStr);
-        Object data = requestJsonByFcdsl(FID_CID_SEEK, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(FID_CID_SEEK, VER_1, fcdsl, authType, requestMethod);
         return objectToMap(data,String.class,String[].class);
     }
 
@@ -460,7 +460,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<Nobody> nobodySearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(NOBODY_SEARCH, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(NOBODY_SEARCH, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data,Nobody.class);
     }
 
@@ -476,7 +476,7 @@ public class ApipClient extends FcClient {
         fcdsl = Fcdsl.makeTermsFilter(fcdsl, SN, "9");
         if (fcdsl == null) return null;
 
-        Object data = requestJsonByFcdsl(HOME_HISTORY, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(HOME_HISTORY, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data, FreerHist.class);
     }
 
@@ -484,26 +484,26 @@ public class ApipClient extends FcClient {
         fcdsl = Fcdsl.makeTermsFilter(fcdsl, SN, "10");
         if (fcdsl == null) return null;
 
-        Object data = requestJsonByFcdsl(NOTICE_FEE_HISTORY, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(NOTICE_FEE_HISTORY, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data, FreerHist.class);
     }
 
     public List<FreerHist> reputationHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(REPUTATION_HISTORY, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(REPUTATION_HISTORY, VER_1, fcdsl, authType, requestMethod);
         return objectToList(data, FreerHist.class);
     }
 
     public Map<String, String> avatars(String[] fids, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         fcdsl.addIds(fids);
-        Object data = requestJsonByFcdsl(AVATARS, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(AVATARS, VER_1, fcdsl, authType, requestMethod);
         return objectToMap(data,String.class,String.class);
     }
 
     public byte[] getAvatar(String fid){
         Map<String,String> paramMap = new HashMap<>();
         paramMap.put(FID,fid);
-        Object data = requestBytes(GET_AVATAR, VER_1, ApipClientEvent.RequestBodyType.NONE,null,paramMap, AuthType.FREE,null, RequestMethod.GET);
+        Object data = requestBytes(GET_AVATAR, VER_1, ApipClientEvent.RequestBodyType.NONE,null,paramMap, AuthType.FREE, RequestMethod.GET);
         return (byte[])data;
     }
 
@@ -525,7 +525,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<Protocol> protocolSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(PROTOCOL_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(PROTOCOL_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Protocol.class);
     }
@@ -534,7 +534,7 @@ public class ApipClient extends FcClient {
     public List<ProtocolHistory> protocolOpHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsExcept(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(PROTOCOL_OP_HISTORY, VER_1, fcdsl,authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(PROTOCOL_OP_HISTORY, VER_1, fcdsl,authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,ProtocolHistory.class);
     }
@@ -543,7 +543,7 @@ public class ApipClient extends FcClient {
     public List<ProtocolHistory> protocolRateHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsFilter(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(PROTOCOL_RATE_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(PROTOCOL_RATE_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,ProtocolHistory.class);
     }
@@ -564,7 +564,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<Code> codeSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(CODE_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(CODE_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Code.class);
     }
@@ -572,7 +572,7 @@ public class ApipClient extends FcClient {
     public List<CodeHistory> codeOpHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsExcept(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(CODE_OP_HISTORY, VER_1, fcdsl,authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(CODE_OP_HISTORY, VER_1, fcdsl,authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,CodeHistory.class);
     }
@@ -580,7 +580,7 @@ public class ApipClient extends FcClient {
     public List<CodeHistory> codeRateHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsFilter(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(CODE_RATE_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(CODE_RATE_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,CodeHistory.class);
     }
@@ -591,7 +591,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<Service> serviceSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(SERVICE_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SERVICE_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Service.class);
     }
@@ -599,7 +599,7 @@ public class ApipClient extends FcClient {
     public List<ServiceHistory> serviceOpHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsExcept(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(SERVICE_OP_HISTORY, VER_1, fcdsl,authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SERVICE_OP_HISTORY, VER_1, fcdsl,authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,ServiceHistory.class);
     }
@@ -607,7 +607,7 @@ public class ApipClient extends FcClient {
     public List<ServiceHistory> serviceRateHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsFilter(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(SERVICE_RATE_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SERVICE_RATE_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,ServiceHistory.class);
     }
@@ -667,7 +667,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<App> appSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(APP_SEARCH, VER_1, fcdsl, AuthType.ENCRYPTED, sessionKey, RequestMethod.POST);
+        Object data = requestJsonByFcdsl(APP_SEARCH, VER_1, fcdsl, AuthType.ENCRYPTED, RequestMethod.POST);
         if(data==null)return null;
         return objectToList(data,App.class);
     }
@@ -676,7 +676,7 @@ public class ApipClient extends FcClient {
     public List<AppHistory> appOpHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsExcept(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(APP_OP_HISTORY, VER_1, fcdsl,authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(APP_OP_HISTORY, VER_1, fcdsl,authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,AppHistory.class);
     }
@@ -685,7 +685,7 @@ public class ApipClient extends FcClient {
     public List<AppHistory> appRateHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsFilter(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(APP_RATE_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(APP_RATE_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,AppHistory.class);
     }
@@ -695,13 +695,13 @@ public class ApipClient extends FcClient {
         return ObjectUtils.objectToMap(data,String.class, Square.class);
     }
     public List<Square> squareSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(SQUARE_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SQUARE_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data, Square.class);
     }
 
     public List<SquareHistory> squareOpHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(SQUARE_OP_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SQUARE_OP_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,SquareHistory.class);
     }
@@ -717,7 +717,7 @@ public class ApipClient extends FcClient {
             fcdsl.getQuery().addNewRange().addNewFields(LAST_HEIGHT).addGt(String.valueOf(sinceHeight));
         if(size!=null)fcdsl.addSize(size);
         if(!last.isEmpty())fcdsl.addAfter(last);
-        Object data = requestJsonByFcdsl(MY_SQUARES, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(MY_SQUARES, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         List<String> newLast = this.getFcClientEvent().getResponseBody().getLast();
         last.clear();
@@ -730,19 +730,19 @@ public class ApipClient extends FcClient {
         return ObjectUtils.objectToMap(data,String.class,Team.class);
     }
     public List<Team> teamSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(TEAM_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TEAM_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Team.class);
     }
 
     public List<TeamHistory> teamOpHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(TEAM_OP_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TEAM_OP_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,TeamHistory.class);
     }
 
     public List<TeamHistory> teamRateHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(TEAM_RATE_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TEAM_RATE_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,TeamHistory.class);
     }
@@ -767,7 +767,7 @@ public class ApipClient extends FcClient {
         if(size!=null)fcdsl.addSize(size);
         if(!last.isEmpty())fcdsl.addAfter(last);
         
-        Object data = requestJsonByFcdsl(MY_TEAMS, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(MY_TEAMS, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         List<String> newLast = this.getFcClientEvent().getResponseBody().getLast();
         last.clear();
@@ -780,13 +780,13 @@ public class ApipClient extends FcClient {
         return ObjectUtils.objectToMap(data,String.class,Box.class);
     }
     public List<Box> boxSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(BOX_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(BOX_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Box.class);
     }
 
     public List<BoxHistory> boxHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(BOX_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(BOX_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,BoxHistory.class);
     }
@@ -796,13 +796,13 @@ public class ApipClient extends FcClient {
         return ObjectUtils.objectToMap(data,String.class,Contact.class);
     }
     public List<Contact> contactSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(CONTACT_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(CONTACT_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Contact.class);
     }
 
     public List<Contact> contactDeleted(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(CONTACTS_DELETED, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(CONTACTS_DELETED, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Contact.class);
     }
@@ -834,13 +834,13 @@ public class ApipClient extends FcClient {
         return ObjectUtils.objectToMap(data,String.class,Secret.class);
     }
     public List<Secret> secretSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(SECRET_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SECRET_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Secret.class);
     }
 
     public List<Secret> secretDeleted(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(SECRETS_DELETED, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SECRETS_DELETED, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Secret.class);
     }
@@ -895,13 +895,13 @@ public class ApipClient extends FcClient {
         return ObjectUtils.objectToMap(data,String.class,Mail.class);
     }
     public List<Mail> mailSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(MAIL_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(MAIL_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Mail.class);
     }
 
     public List<Mail> mailDeleted(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(MAILS_DELETED, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(MAILS_DELETED, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Mail.class);
     }
@@ -915,7 +915,7 @@ public class ApipClient extends FcClient {
             if(endTime!=null)range.addLt(String.valueOf(endTime/1000));
         }
         fcdsl.addNewFilter().addNewTerms().addNewFields(SENDER,RECIPIENT).addNewValues(fidB);
-        Object data = requestJsonByFcdsl(MAIL_THREAD, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(MAIL_THREAD, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Mail.class);
     }
@@ -949,13 +949,13 @@ public class ApipClient extends FcClient {
         return ObjectUtils.objectToMap(data,String.class,Proof.class);
     }
     public List<Proof> proofSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(PROOF_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(PROOF_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Proof.class);
     }
 
     public List<ProofHistory> proofHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(PROOF_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(PROOF_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,ProofHistory.class);
     }
@@ -966,12 +966,12 @@ public class ApipClient extends FcClient {
         return ObjectUtils.objectToMap(data,String.class,Statement.class);
     }
     public List<Statement> statementSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(STATEMENT_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(STATEMENT_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Statement.class);
     }
     public List<Nid> nidSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(NID_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(NID_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Nid.class);
     }
@@ -979,7 +979,7 @@ public class ApipClient extends FcClient {
     public Map<String, String> oidByNids(List<String> nids, RequestMethod requestMethod, AuthType authType) {
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.NIDS,JsonUtils.toJson(nids));
-        Object data = requestJsonByFcdsl(OID_BY_NIDS, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(OID_BY_NIDS, VER_1, fcdsl, authType, requestMethod);
         return ObjectUtils.objectToMap(data,String.class,String.class);
     }
 
@@ -988,13 +988,13 @@ public class ApipClient extends FcClient {
         return ObjectUtils.objectToMap(data,String.class,Token.class);
     }
     public List<Token> tokenSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(TOKEN_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TOKEN_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Token.class);
     }
 
     public List<TokenHistory> tokenHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(TOKEN_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TOKEN_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,TokenHistory.class);
     }
@@ -1002,7 +1002,7 @@ public class ApipClient extends FcClient {
     public List<Token> myTokens(String fid, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         fcdsl.addNewQuery().addNewTerms().addNewFields(FieldNames.FID).addNewValues(fid);
-        Object data = requestJsonByFcdsl(MY_TOKENS, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(MY_TOKENS, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data, Token.class);
     }
@@ -1010,12 +1010,12 @@ public class ApipClient extends FcClient {
     public Map<String, TokenHolder> tokenHoldersByIds(RequestMethod requestMethod, AuthType authType, String... tokenIds){
         Fcdsl fcdsl = new Fcdsl();
         fcdsl.addNewQuery().addNewTerms().addNewFields(Token_Id).addNewValues(tokenIds);
-        Object data = requestJsonByFcdsl(TOKEN_HOLDERS_BY_IDS, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TOKEN_HOLDERS_BY_IDS, VER_1, fcdsl, authType, requestMethod);
         return ObjectUtils.objectToMap(data,String.class,TokenHolder.class);
     }
 
     public List<TokenHolder> tokenHolderSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(TOKEN_HOLDER_SEARCH, VER_1, fcdsl,authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TOKEN_HOLDER_SEARCH, VER_1, fcdsl,authType, requestMethod);
         return ObjectUtils.objectToList(data,TokenHolder.class);
     }
     public List<UnconfirmedInfo> unconfirmed(RequestMethod requestMethod, AuthType authType, String... ids){
@@ -1026,12 +1026,12 @@ public class ApipClient extends FcClient {
     public Map<String, List<Cash>> unconfirmedCaches(RequestMethod requestMethod, AuthType authType, String... ids){
         Fcdsl fcdsl = new Fcdsl();
         fcdsl.addIds(ids);
-        Object data = requestJsonByFcdsl(UNCONFIRMED_CASHES, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(UNCONFIRMED_CASHES, VER_1, fcdsl, authType, requestMethod);
         return ObjectUtils.objectToMapWithListValues(data, String.class, Cash.class);
     }
 
     public Double feeRate(RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(FEE_RATE, VER_1, null, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(FEE_RATE, VER_1, null, authType, requestMethod);
         if(data==null)return null;
         return (Double)data;
     }
@@ -1040,7 +1040,7 @@ public class ApipClient extends FcClient {
     public Map<String, String> addresses(String addrOrPubkey, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.ADDR_OR_PUB_KEY, addrOrPubkey);
-        Object data = requestJsonByFcdsl(ADDRESSES, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(ADDRESSES, VER_1, fcdsl, authType, requestMethod);
         return ObjectUtils.objectToMap(data,String.class,String.class);
     }
     public String encrypt(EncryptType encryptType, String message, String key, String fid, RequestMethod requestMethod, AuthType authType){
@@ -1070,13 +1070,13 @@ public class ApipClient extends FcClient {
             }
         }
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.ENCRYPT_INPUT, JsonUtils.toJson(encryptIn));
-        Object data = requestJsonByFcdsl(ENCRYPT, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(ENCRYPT, VER_1, fcdsl, authType, requestMethod);
         return objectToClass(data,String.class);
     }
     public boolean verify(String signature, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, SIGN, signature);
-        Object data = requestJsonByFcdsl(VERIFY, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(VERIFY, VER_1, fcdsl, authType, requestMethod);
         if(data==null) return false;
         return (boolean) data;
     }
@@ -1084,54 +1084,54 @@ public class ApipClient extends FcClient {
     public String sha256(String text, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.MESSAGE, text);
-        Object data = requestJsonByFcdsl(SHA_256, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SHA_256, VER_1, fcdsl, authType, requestMethod);
         return (String) data;
     }
     public String sha256x2(String text, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.MESSAGE, text);
-        Object data = requestJsonByFcdsl(SHA_256_X_2, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SHA_256_X_2, VER_1, fcdsl, authType, requestMethod);
         return (String) data;
     }
     public String sha256Hex(String hex, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.MESSAGE, hex);
-        Object data = requestJsonByFcdsl(SHA_256_HEX, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SHA_256_HEX, VER_1, fcdsl, authType, requestMethod);
         return (String) data;
     }
 
     public String sha256x2Hex(String hex, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.MESSAGE, hex);
-        Object data = requestJsonByFcdsl(SHA_256_X_2_HEX, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(SHA_256_X_2_HEX, VER_1, fcdsl, authType, requestMethod);
         return (String) data;
     }
 
     public String ripemd160Hex(String hex, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.MESSAGE, hex);
-        Object data = requestJsonByFcdsl(RIPEMD_160_HEX, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(RIPEMD_160_HEX, VER_1, fcdsl, authType, requestMethod);
         return (String) data;
     }
 
     public String KeccakSha3Hex(String hex, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.MESSAGE, hex);
-        Object data = requestJsonByFcdsl(KECCAK_SHA_3_HEX, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(KECCAK_SHA_3_HEX, VER_1, fcdsl, authType, requestMethod);
         return (String) data;
     }
 
     public String hexToBase58(String hex, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.MESSAGE, hex);
-        Object data = requestJsonByFcdsl(HEX_TO_BASE_58, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(HEX_TO_BASE_58, VER_1, fcdsl, authType, requestMethod);
         return (String) data;
     }
 
     public String checkSum4Hex(String hex, RequestMethod requestMethod, AuthType authType){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.MESSAGE, hex);
-        Object data = requestJsonByFcdsl(CHECK_SUM_4_HEX, VER_1, fcdsl, authType,sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(CHECK_SUM_4_HEX, VER_1, fcdsl, authType, requestMethod);
         return (String) data;
     }
 
@@ -1145,7 +1145,7 @@ public class ApipClient extends FcClient {
             rawTxInfo.setCd(cd);
             rawTxInfo.setVer(ver);
             Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.DATA_FOR_OFF_LINE_TX, JsonUtils.toJson(rawTxInfo));
-            Object data = requestJsonByFcdsl(OFF_LINE_TX, VER_1, fcdsl, authType, sessionKey, requestMethod);
+            Object data = requestJsonByFcdsl(OFF_LINE_TX, VER_1, fcdsl, authType, requestMethod);
             return (String) data;
         }
 
@@ -1171,22 +1171,22 @@ public class ApipClient extends FcClient {
     }
 
     public String circulating(){
-        Object data = requestBase(CIRCULATING.getName(), ApipClientEvent.RequestBodyType.NONE, null, null, null, null, null, ApipClientEvent.ResponseBodyType.STRING, null, null, AuthType.FREE, null, RequestMethod.GET);
+        Object data = requestBase(CIRCULATING.getName(), ApipClientEvent.RequestBodyType.NONE, null, null, null, null, null, ApipClientEvent.ResponseBodyType.STRING, null, null, AuthType.FREE, RequestMethod.GET);
         return (String) data;
     }
 
     public String totalSupply(){
-        Object data = requestBase(TOTAL_SUPPLY.getName(), ApipClientEvent.RequestBodyType.NONE, null, null, null, null, null, ApipClientEvent.ResponseBodyType.STRING, null, null, AuthType.FREE, null, RequestMethod.GET);
+        Object data = requestBase(TOTAL_SUPPLY.getName(), ApipClientEvent.RequestBodyType.NONE, null, null, null, null, null, ApipClientEvent.ResponseBodyType.STRING, null, null, AuthType.FREE, RequestMethod.GET);
         return (String) data;
     }
 
     public String richlist(){
-        Object data = requestBase(RICHLIST.getName(), ApipClientEvent.RequestBodyType.NONE, null, null, null, null, null, ApipClientEvent.ResponseBodyType.STRING, null, null, AuthType.FREE, null, RequestMethod.GET);
+        Object data = requestBase(RICHLIST.getName(), ApipClientEvent.RequestBodyType.NONE, null, null, null, null, null, ApipClientEvent.ResponseBodyType.STRING, null, null, AuthType.FREE, RequestMethod.GET);
         return (String) data;
     }
 
     public String freecashInfo(){
-        Object data = requestBase(FREECASH_INFO.getName(), ApipClientEvent.RequestBodyType.NONE, null, null, null, null, null, ApipClientEvent.ResponseBodyType.STRING, null, null, AuthType.FREE, null, RequestMethod.GET);
+        Object data = requestBase(FREECASH_INFO.getName(), ApipClientEvent.RequestBodyType.NONE, null, null, null, null, null, ApipClientEvent.ResponseBodyType.STRING, null, null, AuthType.FREE, RequestMethod.GET);
         return (String) data;
     }
 //
@@ -1290,7 +1290,7 @@ public class ApipClient extends FcClient {
     public Map<String, String> newCashListByIds(WebhookManager.WebhookRequestBody webhookRequestBody){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.WEBHOOK_REQUEST_BODY, JsonUtils.toJson(webhookRequestBody));
-        Object data = requestJsonByFcdsl(ApipApi.HOOK_NEW_CASH_BY_FIDS, VER_1, fcdsl, AuthType.ENCRYPTED, sessionKey, RequestMethod.POST);
+        Object data = requestJsonByFcdsl(ApipApi.HOOK_NEW_CASH_BY_FIDS, VER_1, fcdsl, AuthType.ENCRYPTED, RequestMethod.POST);
         if(data==null)return null;
         return objectToMap(data,String.class,String.class);
     }
@@ -1298,7 +1298,7 @@ public class ApipClient extends FcClient {
     public Map<String, String> newOpReturnListByIds(WebhookManager.WebhookRequestBody webhookRequestBody){
         Fcdsl fcdsl = new Fcdsl();
         Fcdsl.setSingleOtherMap(fcdsl, constants.FieldNames.WEBHOOK_REQUEST_BODY, JsonUtils.toJson(webhookRequestBody));
-        Object data = requestJsonByFcdsl(NEW_OP_RETURN_HOOK_BY_FIDS, VER_1, fcdsl, AuthType.ENCRYPTED, sessionKey, RequestMethod.POST);
+        Object data = requestJsonByFcdsl(NEW_OP_RETURN_HOOK_BY_FIDS, VER_1, fcdsl, AuthType.ENCRYPTED, RequestMethod.POST);
         if(data==null)return null;
         return objectToMap(data,String.class,String.class);
     }
@@ -1410,7 +1410,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<Text> textSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(TEXT_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TEXT_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Text.class);
     }
@@ -1418,7 +1418,7 @@ public class ApipClient extends FcClient {
     public List<TextHistory> textOpHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsExcept(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(TEXT_OP_HISTORY, VER_1, fcdsl,authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TEXT_OP_HISTORY, VER_1, fcdsl,authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,TextHistory.class);
     }
@@ -1426,7 +1426,7 @@ public class ApipClient extends FcClient {
     public List<TextHistory> textRateHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsFilter(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(TEXT_RATE_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(TEXT_RATE_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,TextHistory.class);
     }
@@ -1447,7 +1447,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<Remark> remarkSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(REMARK_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(REMARK_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,Remark.class);
     }
@@ -1455,7 +1455,7 @@ public class ApipClient extends FcClient {
     public List<RemarkHistory> remarkOpHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsExcept(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(REMARK_OP_HISTORY, VER_1, fcdsl,authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(REMARK_OP_HISTORY, VER_1, fcdsl,authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,RemarkHistory.class);
     }
@@ -1463,7 +1463,7 @@ public class ApipClient extends FcClient {
     public List<RemarkHistory> remarkRateHistory(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
         fcdsl = Fcdsl.makeTermsFilter(fcdsl, OP, RATE);
         if (fcdsl == null) return null;
-        Object data = requestJsonByFcdsl(REMARK_RATE_HISTORY, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(REMARK_RATE_HISTORY, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,RemarkHistory.class);
     }
@@ -1485,7 +1485,7 @@ public class ApipClient extends FcClient {
     }
 
     public List<News> newsSearch(Fcdsl fcdsl, RequestMethod requestMethod, AuthType authType){
-        Object data = requestJsonByFcdsl(NEWS_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(NEWS_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data==null)return null;
         return objectToList(data,News.class);
     }
@@ -1504,7 +1504,7 @@ public class ApipClient extends FcClient {
         Fcdsl fcdsl = new Fcdsl();
         fcdsl.setEntity(entityName);
         fcdsl.addIds(ids);
-        Object data = requestJsonByFcdsl(ENTITY_BY_IDS, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(ENTITY_BY_IDS, VER_1, fcdsl, authType, requestMethod);
         if(data == null) return null;
         return objectToMap(data, String.class, entityClass);
     }
@@ -1544,7 +1544,7 @@ public class ApipClient extends FcClient {
             }
         }
         
-        Object data = requestJsonByFcdsl(ENTITY_SEARCH, VER_1, fcdsl, authType, sessionKey, requestMethod);
+        Object data = requestJsonByFcdsl(ENTITY_SEARCH, VER_1, fcdsl, authType, requestMethod);
         if(data == null) return null;
         return objectToList(data, entityClass);
     }

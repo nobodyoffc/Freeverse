@@ -3,18 +3,12 @@ package constants;
 public class CodeMessage {
     //Header name
     public static final String CodeInHeader = "Code";
-    public static final String SignInHeader = "Sign";
     public static final String FidInHeader = "FID";
-    public static final String SessionNameInHeader = "SessionName";
     //Code and messages
     public static final int Code0Success = 0;
     public static final String Msg0Success = "Success.";
-    public static final int Code1000SignMissed = 1000;
-    public static final String Msg1000SignMissed = "Signature missing in request header.";
     public static final int Code1001PubkeyMissed = 1001;
     public static final String Msg1001PubkeyMissed = "Pubkey missed in request header.";
-    public static final int Code1002SessionNameMissed = 1002;
-    public static final String Msg1002SessionNameMissed = "SessionName missed in request header.";
     public static final int Code1003BodyMissed = 1003;
     public static final String Msg1003BodyMissed = "Request body missed.";
     public static final int Code1004InsufficientBalance = 1004;
@@ -25,10 +19,6 @@ public class CodeMessage {
     public static final String Msg1006RequestTimeExpired = "Request expired.";
     public static final int Code1007UsedNonce = 1007;
     public static final String Msg1007UsedNonce = "Nonce had been used.";
-    public static final int Code1008BadSign = 1008;
-    public static final String Msg1008BadSign = "Failed to verify signature.";
-    public static final int Code1009SessionTimeExpired = 1009;
-    public static final String Msg1009SessionTimeExpired = "NO such sessionName or it was expired. Please sign in again.";
     public static final int Code1010TooMuchData = 1010;
     public static final String Msg1010TooMuchData = "Too much data to be requested.";
     public static final int Code1011DataNotFound = 1011;
@@ -55,8 +45,6 @@ public class CodeMessage {
     public static final String Msg1021FidIsRequired = "FID is Required.";
     public static final int Code1022NoSuchMethod = 1022;
     public static final String Msg1022NoSuchMethod = "No such method.";
-    public static final int Code1023MissSessionKey = 1023;
-    public static final String Msg1023MissSessionKey = "Miss sessionKey";
     public static final int Code1024UrlMissed = 1024;
     public static final String Msg1024UrlMissed = "URL missed in the request body";
     public static final int Code1025WrongSid = 1025;
@@ -65,8 +53,6 @@ public class CodeMessage {
     public static final String Msg1026InsufficientFchOnChain = "Insufficient FCH on chain.";
     public static final int Code1027FailedToParseCipher = 1027;
     public static final String Msg1027FailedToParseCipher = "Failed to parse cipher.";
-    public static final int Code1028FailedToSignIn = 1028;
-    public static final String Msg1028FailedToSignIn = "Failed to sign in with prikey.";
     public static final int Code1029FailedToDecrypt = 1029;
     public static final String Msg1029FailedToDecrypt = "Failed to decrypt.";
     public static final int Code1030FailedToParseData = 1030;
@@ -77,6 +63,8 @@ public class CodeMessage {
     public static final String Msg1032NoSuchOperation  = "No such operation.";
     public static final int Code1033MissPrikey = 1033;
     public static final String Msg1033MissPrikey = "Miss private key";
+    public static final int Code1034EncryptedRequestRequired = 1034;
+    public static final String Msg1034EncryptedRequestRequired = "This server answers only encrypted requests. Send an encrypted POST.";
     public static final int Code2001FreeGetIsForbidden = 2001;
     public static final String Msg2001FreeGetIsForbidden = "Free API is not active now.";
     public static final int Code2002CidNotFound = 2002;
@@ -99,8 +87,6 @@ public class CodeMessage {
 
     public static final int Code2008ServiceNoFound = 2008;
     public static final String Msg2008ServiceNoFound= "Service no found.";
-    public static final int Code2009NoFreeSessionKey= 2009;
-    public static final String Msg2009NoFreeSessionKey= "No free sessionKey.";
     public static final int Code2010ErrorFromFchRpc= 2010;
     public static final String Msg2010ErrorFromFchRpc= "Error from freecash RPC.";
     public static final int Code2011TooManyCashesToSpend= 2011;
@@ -158,16 +144,12 @@ public class CodeMessage {
     public static String getMsg(int code) {
         return switch (code) {
             case Code0Success -> Msg0Success;
-            case Code1000SignMissed -> Msg1000SignMissed;
             case Code1001PubkeyMissed -> Msg1001PubkeyMissed;
-            case Code1002SessionNameMissed -> Msg1002SessionNameMissed;
             case Code1003BodyMissed -> Msg1003BodyMissed;
             case Code1004InsufficientBalance -> Msg1004InsufficientBalance;
             case Code1005UrlUnequal -> Msg1005UrlUnequal;
             case Code1006RequestTimeExpired -> Msg1006RequestTimeExpired;
             case Code1007UsedNonce -> Msg1007UsedNonce;
-            case Code1008BadSign -> Msg1008BadSign;
-            case Code1009SessionTimeExpired -> Msg1009SessionTimeExpired;
             case Code1010TooMuchData -> Msg1010TooMuchData;
             case Code1011DataNotFound -> Msg1011DataNotFound;
             case Code1012BadQuery -> Msg1012BadQuery;
@@ -181,17 +163,16 @@ public class CodeMessage {
             case Code1020OtherError -> Msg1020OtherError;
             case Code1021FidIsRequired -> Msg1021FidIsRequired;
             case Code1022NoSuchMethod -> Msg1022NoSuchMethod;
-            case Code1023MissSessionKey -> Msg1023MissSessionKey;
             case Code1024UrlMissed -> Msg1024UrlMissed;
             case Code1025WrongSid -> Msg1025WrongSid;
             case Code1026InsufficientFchOnChain -> Msg1026InsufficientFchOnChain;
             case Code1027FailedToParseCipher -> Msg1027FailedToParseCipher;
-            case Code1028FailedToSignIn -> Msg1028FailedToSignIn;
             case Code1029FailedToDecrypt -> Msg1029FailedToDecrypt;
             case Code1030FailedToParseData -> Msg1030FailedToParseData;
             case Code1031MissDestination -> Msg1031MissDestination;
             case Code1032NoSuchOperation -> Msg1032NoSuchOperation;
             case Code1033MissPrikey -> Msg1033MissPrikey;
+            case Code1034EncryptedRequestRequired -> Msg1034EncryptedRequestRequired;
 
             case Code2001FreeGetIsForbidden -> Msg2001FreeGetIsForbidden;
             case Code2002CidNotFound -> Msg2002CidNotFound;
@@ -201,7 +182,6 @@ public class CodeMessage {
             case Code2006AppNoFound -> Msg2006AppNoFound;
             case Code2007CashNoFound -> Msg2007CashNoFound;
             case Code2008ServiceNoFound -> Msg2008ServiceNoFound;
-            case Code2009NoFreeSessionKey -> Msg2009NoFreeSessionKey;
             case Code2010ErrorFromFchRpc -> Msg2010ErrorFromFchRpc;
             case Code2011TooManyCashesToSpend -> Msg2011TooManyCashesToSpend;
             case Code2020FailedToWriteData -> Msg2020FailedToWriteData;

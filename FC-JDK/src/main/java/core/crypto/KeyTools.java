@@ -9,8 +9,6 @@ import ui.Shower;
 
 
 import data.feipData.Contact;
-import data.fcData.FcSession;
-import managers.SessionManager;
 import org.bitcoinj.core.*;
 import org.bitcoinj.core.Base58;
 import utils.BytesUtils;
@@ -55,14 +53,8 @@ public class KeyTools {
         return ECKey.fromPrivate(hash);
     }
 
-    public static String getPubkey(String fid, SessionManager sessionHandler, ContactManager contactHandler, ApipClient apipClient) {
+    public static String getPubkey(String fid, ContactManager contactHandler, ApipClient apipClient) {
         String pubkey = null;
-        if(sessionHandler!=null){
-            FcSession session = sessionHandler.getSessionByUserId(fid);
-            if(session!=null)pubkey = session.getPubkey();
-            if(pubkey!=null)return pubkey;
-        }
-
         if(contactHandler!=null){
             Contact contact = contactHandler.getContact(fid);
             if(contact!=null)pubkey = contact.getPubkey();

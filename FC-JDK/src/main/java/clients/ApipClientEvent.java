@@ -3,12 +3,10 @@ package clients;
 import core.crypto.CryptoDataByte;
 import core.crypto.Encryptor;
 import data.fcData.AlgorithmId;
-import data.fcData.FcSession;
 import data.fcData.ReplyBody;
 import data.fcData.Signature;
 import data.apipData.Fcdsl;
 import data.apipData.RequestBody;
-import data.apipData.SignInMode;
 import core.fch.FchMainNetwork;
 import com.google.common.hash.HashFunction;
 import com.google.common.hash.Hasher;
@@ -24,12 +22,14 @@ import utils.IdNameUtils;
 import utils.JsonUtils;
 import utils.StringUtils;
 import utils.http.AuthType;
+import core.crypto.EncryptedUpload;
 import org.apache.http.Header;
 import org.apache.http.HttpEntity;
 import org.apache.http.HttpResponse;
 import org.apache.http.client.methods.HttpGet;
 import org.apache.http.client.methods.HttpPost;
 import org.apache.http.conn.HttpHostConnectException;
+import org.apache.http.entity.AbstractHttpEntity;
 import org.apache.http.entity.ByteArrayEntity;
 import org.apache.http.entity.ContentType;
 import org.apache.http.entity.InputStreamEntity;
@@ -51,7 +51,6 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static constants.FieldNames.MODE;
-import static data.fcData.Signature.isGoodSha256Sign;
 import static clients.ApipClientEvent.RequestBodyType.*;
 import static constants.UpStrings.*;
 import static utils.http.HttpUtils.CONTENT_TYPE;
@@ -62,7 +61,6 @@ public class ApipClientEvent {
     protected ApiUrl apiUrl;
     protected Fcdsl fcdsl;
     protected Map<String, String> requestHeaderMap;
-    protected Signature signatureOfRequest;
     protected Map<String,String>requestParamMap;
     protected RequestBody requestBody;
     protected RequestBodyType requestBodyType;
@@ -76,13 +74,11 @@ public class ApipClientEvent {
     protected String responseFileName;
     protected String responseFilePath;
     protected byte[] responseBodyBytes;
-    protected Signature signatureOfResponse;
     protected HttpResponse httpResponse;
     protected AuthType authType;
     protected String via;
     protected Integer code;
     protected String message;
-    protected byte[] sessionKey;
     protected byte[] myPrikey;
     protected String itsPubkey;
 
@@ -153,7 +149,7 @@ public class ApipClientEvent {
                 ApipClientEvent.RequestBodyType.FCDSL,
                 fcdsl, null,null,null,null,
                 ApipClientEvent.ResponseBodyType.STRING, null,null,
-                AuthType.ENCRYPTED, null,
+                AuthType.ENCRYPTED,
                 via);
     }
 
@@ -168,14 +164,13 @@ public class ApipClientEvent {
                            @Nullable String responseFileName,
                            @Nullable String responseFilePath,
                            AuthType authType,
-                           @Nullable byte[] authKey,
                            @Nullable String via) {
-        initiate(urlHead, urlTail, requestBodyType, fcdsl, requestBodyStr, requestBodyBytes, paramMap,requestFileName,responseBodyType,responseFileName,responseFilePath, authType, authKey, via);
+        initiate(urlHead, urlTail, requestBodyType, fcdsl, requestBodyStr, requestBodyBytes, paramMap,requestFileName,responseBodyType,responseFileName,responseFilePath, authType, via);
     }
 
     private void initiate(String urlHead, String urlTail, RequestBodyType requestBodyType, @Nullable Fcdsl fcdsl, @Nullable String requestBodyStr, @Nullable byte[] requestBodyBytes, @Nullable Map<String, String> paramMap, String requestFileName,
                           @Nullable ResponseBodyType responseBodyType, @Nullable String responseFileName, @Nullable String responseFilePath,
-                          AuthType authType, @Nullable byte [] authKey, @Nullable String via) {
+                          AuthType authType, @Nullable String via) {
         boolean signUrl= AuthType.FC_SIGN_URL.equals(authType);
         apiUrl=new ApiUrl(urlHead, urlTail, paramMap,signUrl, via);
         this.requestBodyType = requestBodyType;
@@ -237,25 +232,7 @@ public class ApipClientEvent {
         return 0;
     }
 
-    public void signInPost(String ver, @Nullable String via, byte[] priKey, @Nullable SignInMode mode){
-        makeSignInRequest(via, mode);
-        makeHeaderAsySign(priKey);
-        post();
-        if(responseBody!=null){
-            code = responseBody.getCode();
-            message = responseBody.getMessage();
-        }else{
-            code = 1020;
-            message = "Failed to sign in.";
-        }
-    }
-
-    public boolean get() {
-        return get(null);
-    }
-
-    public boolean get(@Nullable byte[] authKey){
-        this.sessionKey = authKey;
+    public boolean get(){
 
         if(responseBodyType==null)responseBodyType=ResponseBodyType.FC_REPLY;
 
@@ -298,7 +275,7 @@ public class ApipClientEvent {
 
             parseResponseHeader();
 
-            return makeReply(authKey);
+            return makeReply();
         } catch (IOException e) {
 //            log.error("Error when requesting post.", e);
             code = CodeMessage.Code3007ErrorWhenRequestingPost;
@@ -307,19 +284,19 @@ public class ApipClientEvent {
         }
     }
 
-    private boolean makeReply(byte[] sessionKey) throws IOException {
+    private boolean makeReply() throws IOException {
         switch (responseBodyType){
             case STRING ->{
-                return makeStringReply(sessionKey);
+                return makeStringReply();
             }
             case FC_REPLY ->{
-                return makeFcReply(sessionKey);
+                return makeFcReply();
             }
             case BYTES -> {
-                return makeBytesReply(sessionKey);
+                return makeBytesReply();
             }
             case FILE -> {
-                return makeFileReply(sessionKey);
+                return makeFileReply();
             }
             default -> {
                 return makeDefaultReply();
@@ -403,7 +380,7 @@ public class ApipClientEvent {
         return true;
     }
 
-    private boolean makeStringReply(byte[] sessionKey) throws IOException {
+    private boolean makeStringReply() throws IOException {
         responseBodyBytes = httpResponse.getEntity().getContent().readAllBytes();
 
         // Decrypt if needed
@@ -413,23 +390,10 @@ public class ApipClientEvent {
 
         responseBodyStr = new String(responseBodyBytes);
         code=0;
-        return checkReplySign(sessionKey);
-    }
-
-    private boolean checkReplySign(byte[] sessionKey) {
-        if(authType!= AuthType.FC_SIGN_BODY && authType!=AuthType.FC_SIGN_URL)
-            return true;
-        if (responseHeaderMap != null && responseHeaderMap.get(SIGN) != null) {
-            if (sessionKey ==null || !checkResponseSign(sessionKey)) {
-                code = CodeMessage.Code1008BadSign;
-                message = CodeMessage.Msg1008BadSign;
-                return false;
-            }
-        }
         return true;
     }
 
-    private boolean makeBytesReply(byte[] sessionKey) throws IOException {
+    private boolean makeBytesReply() throws IOException {
         responseBodyBytes = httpResponse.getEntity().getContent().readAllBytes();
 
         // Decrypt if needed
@@ -444,17 +408,17 @@ public class ApipClientEvent {
         }
         code= CodeMessage.Code0Success;
         message= CodeMessage.Msg0Success;
-        return checkReplySign(sessionKey);
+        return true;
     }
 
-    private boolean makeFileReply(byte[] sessionKey) throws IOException {
+    private boolean makeFileReply() throws IOException {
         // Response headers carry the status ("Code") for file downloads. They are only parsed
         // eagerly for FC_SIGN_* auth, so ensure they are read here for other auth types (e.g. ENCRYPTED).
         if (responseHeaderMap == null)
             parseResponseHeader();
         String code = responseHeaderMap.get(CODE);
         if(!"0".equals(code)) {
-            return makeFcReply(sessionKey);
+            return makeFcReply();
         }
         String fileName;
         if(responseFileName==null)fileName= StringUtils.getTempName();
@@ -473,10 +437,10 @@ public class ApipClientEvent {
         responseBody.setMessage(CodeMessage.Msg0Success);
         responseBody.setData(gotDid);
 
-        return checkReplySign(sessionKey);
+        return true;
     }
 
-    private boolean makeFcReply(byte[] sessionKey) throws IOException {
+    private boolean makeFcReply() throws IOException {
         responseBodyBytes = httpResponse.getEntity().getContent().readAllBytes();
 
         // Decrypt if needed
@@ -494,7 +458,6 @@ public class ApipClientEvent {
             message = "Failed to parse responseBody from HttpResponse.";
             return false;
         }
-        if(!checkReplySign(sessionKey))return false;
         return checkResponseCode();
     }
 
@@ -593,12 +556,34 @@ public class ApipClientEvent {
         return didFromResponse;
     }
     public boolean post() {
-        return post(null, null, null);
+        return post(null, null);
     }
 
-    public boolean post(@Nullable byte[] sessionKey, byte[] myPrikey, String itsPubkey) {
+    /**
+     * A file upload encrypted to the dealer, streamed: the request JSON (url, time, nonce, via) and
+     * the file are encrypted as they are written, so a large file is never held in memory.
+     */
+    private HttpEntity encryptedUploadEntity(InputStream file, long length, byte[] myPrikey, String itsPubkey) throws IOException {
+        RequestBody upload = new RequestBody(apiUrl.getUrl(), via);
+        byte[] requestJson = JsonUtils.toJson(upload).getBytes(StandardCharsets.UTF_8);
+        EncryptedUpload.Body body = EncryptedUpload.prepare(myPrikey, Hex.fromHex(itsPubkey), requestJson, length);
+        AbstractHttpEntity entity = new AbstractHttpEntity() {
+            @Override public boolean isRepeatable() { return false; }
+            @Override public long getContentLength() { return body.length(); }
+            @Override public InputStream getContent() { throw new UnsupportedOperationException("Streamed only."); }
+            @Override public void writeTo(OutputStream out) throws IOException {
+                try (InputStream in = file) {
+                    body.writeTo(in, out);
+                }
+            }
+            @Override public boolean isStreaming() { return true; }
+        };
+        entity.setContentType(EncryptedUpload.CONTENT_TYPE);
+        return entity;
+    }
+
+    public boolean post(byte[] myPrikey, String itsPubkey) {
         // Store encryption keys for response decryption
-        this.sessionKey = sessionKey;
         this.myPrikey = myPrikey;
         this.itsPubkey = itsPubkey;
 
@@ -636,7 +621,9 @@ public class ApipClientEvent {
                     System.out.println(message);
                     return false;
                 }
-                result = encryptor.encryptByAsyTwoWay(this.requestBodyBytes, myPrikey,Hex.fromHex(itsPubkey));
+                // A file is encrypted as it is sent (EncryptedUpload), below.
+                if (requestBodyType != RequestBodyType.FILE)
+                    result = encryptor.encryptByAsyTwoWay(this.requestBodyBytes, myPrikey,Hex.fromHex(itsPubkey));
             }
             // FREE sends the body as-is (no encryption, no session-key signing).
             case FREE -> {}
@@ -685,11 +672,18 @@ public class ApipClientEvent {
                     InputStream fileInputStream = new FileInputStream(file);
                     if (file.length() >= UPLOAD_PROGRESS_THRESHOLD)
                         fileInputStream = new ProgressInputStream(fileInputStream, file.length(), file.getName());
-                    HttpEntity entity = new InputStreamEntity(
-                            fileInputStream,
-                            file.length(),
-                            ContentType.APPLICATION_OCTET_STREAM
-                    );
+                    HttpEntity entity;
+                    if (authType == AuthType.ENCRYPTED) {
+                        entity = encryptedUploadEntity(fileInputStream, file.length(), myPrikey, itsPubkey);
+                        // The entity carries its own Content-Type.
+                        httpPost.removeHeaders("Content-Type");
+                    } else {
+                        entity = new InputStreamEntity(
+                                fileInputStream,
+                                file.length(),
+                                ContentType.APPLICATION_OCTET_STREAM
+                        );
+                    }
                     httpPost.setEntity(entity);
                 }
                 default -> {
@@ -724,7 +718,7 @@ public class ApipClientEvent {
 
             if(authType.equals(AuthType.FC_SIGN_BODY)||authType.equals(AuthType.FC_SIGN_URL))
                 parseResponseHeader();
-            return makeReply(sessionKey);
+            return makeReply();
         } catch (Exception e) {
             log.error("Error when requesting post.", e);
             code = CodeMessage.Code3007ErrorWhenRequestingPost;
@@ -818,9 +812,6 @@ public class ApipClientEvent {
 
     private void parseResponseHeader() {
         this.responseHeaderMap = getHeaders(httpResponse);
-        String sign = this.responseHeaderMap.get(SIGN);
-        String sessionName = this.responseHeaderMap.get(SESSION_NAME);
-        this.signatureOfResponse = new Signature(sign, sessionName);
     }
 
     protected void makeFcdslRequest(String urlHead, String urlTail, @Nullable String via, Fcdsl fcdsl) {
@@ -839,72 +830,19 @@ public class ApipClientEvent {
         requestHeaderMap.put(CONTENT_TYPE, utils.http.ContentType.APPLICATION_JSON.getType());
     }
 
-    protected void makeHeaderAsySign(byte[] priKey) {
-        if (priKey == null) return;
-
-        ECKey ecKey = ECKey.fromPrivate(priKey);
-
-        requestBodyStr = new String(requestBodyBytes, StandardCharsets.UTF_8);
-        String sign = ecKey.signMessage(requestBodyStr);
-        String fid = ecKey.toAddress(FchMainNetwork.MAINNETWORK).toBase58();
-
-        signatureOfRequest = new Signature(fid, requestBodyStr, sign, AlgorithmId.BTC_EcdsaSignMsg_No1_NrC7, null);
-        requestHeaderMap.put(UpStrings.FID, fid);
-        requestHeaderMap.put(SIGN, signatureOfRequest.getSign());
-    }
-
     public void makeRequestBodyBytes() {
         this.requestBodyStr = JsonUtils.toJson(requestBody);
         requestBodyBytes = this.requestBodyStr.getBytes(StandardCharsets.UTF_8);
     }
 
     
-    protected void makeSignInRequest(@Nullable String via, @Nullable SignInMode mode) {
-        requestBody = new RequestBody(apiUrl.getUrl(), via);
-        
-        // Add mode and algorithm to fcdsl.other if specified
-        if (mode != null) {
-            Fcdsl fcdsl = new Fcdsl();
-            Map<String, String> otherMap = new HashMap<>();
-
-            otherMap.put(MODE, mode.name());
-
-            fcdsl.setOther(otherMap);
-            requestBody.setFcdsl(fcdsl);
-        }
-        
-        makeRequestBodyBytes();
-        requestHeaderMap = new HashMap<>();
-        requestHeaderMap.put("Content-Type", "application/json");
-    }
-
-    public void makeHeaderSession(byte[] sessionKey,byte[] dataBytes) {
-        String sign = FcSession.sign(sessionKey, dataBytes);
-        signatureOfRequest = new Signature(sign, IdNameUtils.makeKeyName(sessionKey));
-        if(requestHeaderMap==null)requestHeaderMap=new HashMap<>();
-        requestHeaderMap.put(UpStrings.SESSION_NAME, signatureOfRequest.getKeyName());
-        requestHeaderMap.put(SIGN, signatureOfRequest.getSign());
-    }
-
     protected boolean parseFcResponse(HttpResponse response) {
         if (response == null) return false;
         Gson gson = new Gson();
-        String sign;
         try {
             this.responseBody = gson.fromJson(responseBodyStr, ReplyBody.class);
         } catch (JsonSyntaxException ignore) {
             return false;
-        }
-
-        if (response.getHeaders(SIGN) != null && response.getHeaders(SIGN).length > 0) {
-            sign = response.getHeaders(SIGN)[0].getValue();
-            this.responseHeaderMap.put(SIGN, sign);
-            String symKeyName = null;
-            if (response.getHeaders(UpStrings.SESSION_NAME) != null && response.getHeaders(UpStrings.SESSION_NAME).length > 0) {
-                symKeyName = response.getHeaders(UpStrings.SESSION_NAME)[0].getValue();
-                this.responseHeaderMap.put(UpStrings.SESSION_NAME, symKeyName);
-            }
-            this.signatureOfResponse = new Signature(sign, symKeyName);
         }
         return true;
     }
@@ -920,14 +858,6 @@ public class ApipClientEvent {
         return headersMap;
     }
 
-    public boolean checkResponseSign(byte[] symKey) {
-        return isGoodSha256Sign(responseBodyBytes, signatureOfResponse.getSign(), symKey);
-    }
-
-    public boolean checkRequestSign(byte[] symKey) {
-        return isGoodSha256Sign(requestBodyBytes, signatureOfRequest.getSign(), symKey);
-    }
-
     public String getType() {
         return Constants.APIP;
     }
@@ -938,14 +868,6 @@ public class ApipClientEvent {
 
     public void setRequestHeaderMap(Map<String, String> requestHeaderMap) {
         this.requestHeaderMap = requestHeaderMap;
-    }
-
-    public Signature getSignatureOfRequest() {
-        return signatureOfRequest;
-    }
-
-    public void setSignatureOfRequest(Signature signatureOfRequest) {
-        this.signatureOfRequest = signatureOfRequest;
     }
 
     public RequestBody getRequestBody() {
@@ -1002,14 +924,6 @@ public class ApipClientEvent {
 
     public void setResponseBodyBytes(byte[] responseBodyBytes) {
         this.responseBodyBytes = responseBodyBytes;
-    }
-
-    public Signature getSignatureOfResponse() {
-        return signatureOfResponse;
-    }
-
-    public void setSignatureOfResponse(Signature signatureOfResponse) {
-        this.signatureOfResponse = signatureOfResponse;
     }
 
     public Integer getCode() {
