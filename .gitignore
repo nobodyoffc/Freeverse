@@ -65,3 +65,11 @@ opreturn/opreturn0.byte
 # Local task list and parser output: per-machine, not source.
 /task.md
 /opreturn/
+
+# Local runtime data, keys and tool settings (kept out of the repo)
+/CidInfo.json
+/APIP_config.json
+/state.json
+/FTSP_PID_NIDs.json
+/Protocols/FTSP/updated1/
+.claude/
