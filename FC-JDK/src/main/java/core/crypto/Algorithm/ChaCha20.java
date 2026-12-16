@@ -78,7 +78,7 @@ public class ChaCha20 {
             SecretKeySpec keySpec = new SecretKeySpec(key, ALGORITHM);
             IvParameterSpec ivSpec = new IvParameterSpec(iv);
 
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION, PROVIDER);
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION, core.crypto.BcProvider.INSTANCE);
             cipher.init(Cipher.ENCRYPT_MODE, keySpec, ivSpec);
 
             var hashFunction = Hashing.sha256();
@@ -197,7 +197,7 @@ public class ChaCha20 {
             SecretKeySpec keySpec = new SecretKeySpec(key, ALGORITHM);
             IvParameterSpec ivSpec = new IvParameterSpec(iv);
 
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION, PROVIDER);
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION, core.crypto.BcProvider.INSTANCE);
             cipher.init(Cipher.DECRYPT_MODE, keySpec, ivSpec);
 
             var hashFunction = Hashing.sha256();

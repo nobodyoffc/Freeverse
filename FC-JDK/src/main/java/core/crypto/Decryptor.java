@@ -486,7 +486,7 @@ public class Decryptor {
         IvParameterSpec paramSpec = new IvParameterSpec(iv);
 
         try {
-            Cipher cipher = Cipher.getInstance(transformation, provider);
+            Cipher cipher = Cipher.getInstance(transformation, BcProvider.resolve(provider));
             cipher.init(Cipher.DECRYPT_MODE, keySpec, paramSpec);
 
             var hashFunction = Hashing.sha256();

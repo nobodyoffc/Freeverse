@@ -197,7 +197,7 @@ public class Bitcore {
     // ... (keep other methods like generateSharedSecret, sha512, hmacSha256, etc.)
 
     private static byte[] encryptAESCBC(byte[] plaintext, byte[] key, byte[] iv) throws Exception {
-        Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding", "BC");
+        Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding", core.crypto.BcProvider.INSTANCE);
         SecretKeySpec secretKeySpec = new SecretKeySpec(key, "AES");
         IvParameterSpec ivSpec = new IvParameterSpec(iv);
         cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec, ivSpec);
@@ -205,7 +205,7 @@ public class Bitcore {
     }
 
     private static byte[] decryptAESCBC(byte[] ciphertext, byte[] key, byte[] iv) throws Exception {
-        Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding", "BC");
+        Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding", core.crypto.BcProvider.INSTANCE);
         SecretKeySpec secretKeySpec = new SecretKeySpec(key, "AES");
         IvParameterSpec ivSpec = new IvParameterSpec(iv);
         cipher.init(Cipher.DECRYPT_MODE, secretKeySpec, ivSpec);
@@ -219,7 +219,7 @@ public class Bitcore {
     }
 
     public static KeyPair generateKeyPair() throws Exception {
-        KeyPairGenerator keyGen = KeyPairGenerator.getInstance("EC", "BC");
+        KeyPairGenerator keyGen = KeyPairGenerator.getInstance("EC", core.crypto.BcProvider.INSTANCE);
         ECNamedCurveGenParameterSpec ecSpec = new ECNamedCurveGenParameterSpec("secp256k1");
         keyGen.initialize(ecSpec, new SecureRandom());
         return keyGen.generateKeyPair();
@@ -247,7 +247,7 @@ public class Bitcore {
         ECPrivateKeySpec privateKeySpec = new ECPrivateKeySpec(privateKeyBigInteger, ecSpec);
 
         // Generate PrivateKey
-        KeyFactory keyFactory = KeyFactory.getInstance("ECDSA", "BC");
+        KeyFactory keyFactory = KeyFactory.getInstance("ECDSA", core.crypto.BcProvider.INSTANCE);
         return keyFactory.generatePrivate(privateKeySpec);
     }
 
@@ -270,7 +270,7 @@ public class Bitcore {
         ECPublicKeySpec publicKeySpec = new ECPublicKeySpec(q, ecSpec);
 
         // Create KeyFactory and generate KeyPair
-        KeyFactory keyFactory = KeyFactory.getInstance("EC", "BC");
+        KeyFactory keyFactory = KeyFactory.getInstance("EC", core.crypto.BcProvider.INSTANCE);
         PrivateKey privateKey = keyFactory.generatePrivate(privateKeySpec);
         PublicKey publicKey = keyFactory.generatePublic(publicKeySpec);
 
@@ -396,7 +396,7 @@ public class Bitcore {
         ECPublicKeySpec publicKeySpec = new ECPublicKeySpec(point, ecSpec);
 
         // Generate PublicKey
-        KeyFactory keyFactory = KeyFactory.getInstance("EC", "BC");
+        KeyFactory keyFactory = KeyFactory.getInstance("EC", core.crypto.BcProvider.INSTANCE);
         return keyFactory.generatePublic(publicKeySpec);
     }
 

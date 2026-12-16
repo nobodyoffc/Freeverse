@@ -193,6 +193,12 @@
                     <groupId>org.slf4j</groupId>
                     <artifactId>slf4j-api</artifactId>
                 </exclusion>
+                <!-- A second, older BouncyCastle (1.66) beside FC-JDK's bcprov-jdk18on 1.76: same
+                     packages in two signed jars. Keep only the newer one. -->
+                <exclusion>
+                    <groupId>org.bouncycastle</groupId>
+                    <artifactId>bcprov-jdk15to18</artifactId>
+                </exclusion>
             </exclusions>
         </dependency>
         <dependency>

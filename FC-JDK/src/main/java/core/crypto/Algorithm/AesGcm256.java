@@ -68,7 +68,7 @@ public class AesGcm256 {
             SecretKeySpec keySpec = new SecretKeySpec(key, "AES");
             GCMParameterSpec gcmSpec = new GCMParameterSpec(128, iv); // 128-bit auth tag
 
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding", "BC");
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding", core.crypto.BcProvider.INSTANCE);
             cipher.init(Cipher.DECRYPT_MODE, keySpec, gcmSpec);
 
             // Decrypt all at once - GCM needs full ciphertext for tag verification

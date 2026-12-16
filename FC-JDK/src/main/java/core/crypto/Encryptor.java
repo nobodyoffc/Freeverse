@@ -330,7 +330,7 @@ public class Encryptor {
         var hasherIn = hashFunction.newHasher();
         var hasherOut = hashFunction.newHasher();
         try {
-            cipher = Cipher.getInstance(transformation, provider);
+            cipher = Cipher.getInstance(transformation, BcProvider.resolve(provider));
             cipher.init(Cipher.ENCRYPT_MODE, keySpec, paramSpec);
             try (CipherInputStreamWithHash cis = new CipherInputStreamWithHash(inputStream, cipher)) {
                 byte[] buffer = new byte[4096];
