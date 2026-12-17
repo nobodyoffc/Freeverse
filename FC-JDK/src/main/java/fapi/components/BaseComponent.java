@@ -200,8 +200,8 @@ public class BaseComponent extends AbstractFapiComponent {
         try {
             ArrayList<Sort> defaultSortList = Sort.makeSortList(ID, true, null, null, null, null);
             QueryResult<?> queryResult = queryExecutor.executeQuery(index, prop.getEntityClass(), fcdsl, defaultSortList);
-            if (queryResult == null || queryResult.isEmpty()) {
-                return errorResponse(requestId, FapiCode.NOT_FOUND, "No data found");
+            if (queryResult.isEmpty()) {
+                return emptySearch(requestId, queryResult, "No data found");
             }
             
             FapiResponse response = successResponse(requestId, queryResult.getData());
@@ -211,8 +211,17 @@ public class BaseComponent extends AbstractFapiComponent {
             return response;
         } catch (Exception e) {
             log.error("Failed to handle search", e);
-            return errorResponse(requestId, FapiCode.INTERNAL_ERROR, "Search failed: " + e.getMessage());
+            return errorResponse(requestId, FapiCode.INTERNAL_ERROR, "Search failed");
         }
+    }
+
+    // Preserve the existing NOT_FOUND code. Explicit counts distinguish a completed
+    // empty page from the ambiguous NOT_FOUND returned by older BASE servers.
+    private FapiResponse emptySearch(String requestId, QueryResult<?> page, String message) {
+        FapiResponse response = errorResponse(requestId, FapiCode.NOT_FOUND, message);
+        response.setGot(0L);
+        response.setTotal(page.getTotal());
+        return response;
     }
 
     /**
@@ -410,8 +419,8 @@ public class BaseComponent extends AbstractFapiComponent {
             
             try {
                 QueryResult<Cash> queryResult = queryExecutor.executeQuery("cash", Cash.class, fcdsl, null);
-                if (queryResult == null || queryResult.isEmpty()) {
-                    return errorResponse(requestId, FapiCode.NOT_FOUND, "No valid cashes found");
+                if (queryResult.isEmpty()) {
+                    return emptySearch(requestId, queryResult, "No valid cashes found");
                 }
                 
                 FapiResponse response = successResponse(requestId, queryResult.getData());
@@ -421,7 +430,7 @@ public class BaseComponent extends AbstractFapiComponent {
                 return response;
             } catch (Exception e) {
                 log.error("Failed to handle cashValid", e);
-                return errorResponse(requestId, FapiCode.INTERNAL_ERROR, "Query failed: " + e.getMessage());
+                return errorResponse(requestId, FapiCode.INTERNAL_ERROR, "Query failed");
             }
         }
         

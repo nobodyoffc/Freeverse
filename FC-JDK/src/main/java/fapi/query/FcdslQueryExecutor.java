@@ -116,12 +116,13 @@ public class FcdslQueryExecutor {
      * @return QueryResult containing the results and pagination info
      */
     public <T> QueryResult<T> executeQuery(String index, Class<T> tClass, Fcdsl fcdsl, List<Sort> defaultSortList) {
-        if (index == null || tClass == null) {
-            return null;
+        if (index == null || tClass == null || fcdsl == null) {
+            throw new IllegalArgumentException("Missing search arguments");
         }
         
         SearchRequest.Builder searchBuilder = new SearchRequest.Builder();
         searchBuilder.index(index);
+        searchBuilder.allowPartialSearchResults(false);
         
         // Build the query
         if (fcdsl.getQuery() == null && fcdsl.getExcept() == null && fcdsl.getFilter() == null) {
@@ -185,10 +186,13 @@ public class FcdslQueryExecutor {
         
         try {
             SearchResponse<T> result = esClient.search(searchRequest, tClass);
-            return processSearchResponse(result);
-        } catch (Exception e) {
-            log.error("Failed to execute Elasticsearch query on index {}", index, e);
-            return null;
+            QueryResult<T> page = processSearchResponse(result);
+            if (page.isEmpty() && page.getTotal() > 0 && (fcdsl.getAfter() == null || fcdsl.getAfter().isEmpty())) {
+                throw new IllegalStateException("Empty first page despite matching documents");
+            }
+            return page;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Elasticsearch search failed", e);
         }
     }
     
@@ -196,26 +200,35 @@ public class FcdslQueryExecutor {
      * Process search response into QueryResult
      */
     private <T> QueryResult<T> processSearchResponse(SearchResponse<T> result) {
-        if (result == null) {
-            return null;
+        // Scanners treat an empty answer as permission to advance their checkpoint.
+        // An incomplete response must never become an empty result.
+        if (result == null || result.timedOut() || Boolean.TRUE.equals(result.terminatedEarly())
+                || result.shards() == null || result.shards().failed().longValue() != 0
+                || result.shards().total().longValue() <= 0
+                || result.shards().successful().longValue() != result.shards().total().longValue()
+                || result.hits() == null) {
+            throw new IllegalStateException("Incomplete Elasticsearch search");
         }
         
         QueryResult<T> queryResult = new QueryResult<>();
         
         // Set total
         var totalHits = result.hits().total();
-        if (totalHits != null) {
-            queryResult.setTotal(totalHits.value());
+        if (totalHits == null || totalHits.relation() != co.elastic.clients.elasticsearch.core.search.TotalHitsRelation.Eq
+                || totalHits.value() < result.hits().hits().size()) {
+            throw new IllegalStateException("Missing or inconsistent exact hit count");
         }
+        queryResult.setTotal(totalHits.value());
         
         List<Hit<T>> hitList = result.hits().hits();
         if (hitList.isEmpty()) {
-            return null;
+            return QueryResult.of(List.of(), totalHits.value(), null);
         }
         
         // Extract data
         List<T> tList = new ArrayList<>();
         for (Hit<T> hit : hitList) {
+            if (hit.source() == null) throw new IllegalStateException("Search hit missing source");
             tList.add(hit.source());
         }
         queryResult.setData(tList);
