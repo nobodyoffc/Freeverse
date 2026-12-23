@@ -58,7 +58,7 @@ The conventions in [FBP1](FBP1V1_Block.md#conventions) apply. Chain work is defi
 
 1. The active chain is the valid chain with the most chain work, not the one with the most blocks.
 
-2. Between chains with equal work, the node keeps the one whose last block it received **first**. (The reference client logs a comparison of timestamps in this case, but does not use it.)
+2. Between chains with equal work, the node prefers the one whose last block became complete **first**: the moment when the node had the data of that block and of all its ancestors. The time when only the header arrived does not count. The order is not stored. For blocks loaded from disk after a restart, the choice between equal chains is arbitrary. (The reference client logs a comparison of timestamps in this case, but does not use it.)
 
 3. A chain that contains an invalid block, or a block whose data is missing, is not a candidate.
 
@@ -94,7 +94,9 @@ The conventions in [FBP1](FBP1V1_Block.md#conventions) apply. Chain work is defi
 
 ### Guidance for Applications
 
-With 60-second blocks, finalization comes after about 30 minutes. An application that needs a settled payment SHOULD wait for at least 30 confirmations.
+*Depth* is the number of blocks above a block. *Confirmations* are depth + 1, because the block itself counts. A block can be finalized when its depth is 30, which is 31 confirmations, about 30 minutes after it was mined. It may take longer because of the delay in rules 8 and 9.
+
+An application that needs a settled payment SHOULD wait for at least 31 confirmations. This does not prove that any node has finalized the block. An application that needs to know SHOULD ask its own node.
 
 ### Activation
 
@@ -102,14 +104,14 @@ These rules have no activation height. They apply from the start of a node.
 
 ## Examples
 
-All blocks in these examples have the same work, 1 unit.
+All blocks in these examples have the same work, 1 unit. Because halving rounds down, half of 1 unit is 0. With real work values the first two rows need half a block of extra work, and the number of blocks is the same.
 
 ### Unparking
 
 |Active blocks since fork (`d`)|Extra work required|Blocks the new chain needs since the fork|
 |---|---|---|
-|1|0.5|2|
-|2|0.5|3|
+|1|0|2|
+|2|0|3|
 |3|1|5|
 |4|4|9|
 |10|10|21|
@@ -123,6 +125,7 @@ The active tip is block 1,000 and all headers were received more than 720 second
 |Ver|Date|Author|Summary|
 |---|---|---|---|
 |1|2026-12-23|C_armX, No1_NrC7|Initial version, from the Freecash 1.0.5 code.|
+|1|2026-12-23|C_armX, No1_NrC7|Corrected the equal-work rule, the confirmation count, and the examples.|
 
 ## Related Protocols
 

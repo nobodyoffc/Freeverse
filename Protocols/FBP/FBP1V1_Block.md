@@ -164,11 +164,22 @@ The order below is consensus behavior, not an implementation choice.
 1. **First add the outputs of all transactions** in the block, including the coinbase, to the UTXO set.
 2. Then, for each non-coinbase transaction in block order, check it and remove the outputs it spends.
 
-A transaction may therefore spend an output that is created **later** in the same block. This holds at all heights, before and after rule 13 activates. Each output can still be spent only once. A coinbase output cannot be spent in its own block, because of the maturity rules in [FBP5](FBP5V1_BlockReward.md).
+A transaction may therefore spend an output that is created **later** in the same block. This holds at all heights, before and after rule 13 activates. Each output can still be spent only once.
+
+This also applies to coinbase outputs, subject to maturity ([FBP5](FBP5V1_BlockReward.md#maturity)). Outputs 0 and 1 cannot be spent in the block that creates them. Outputs with index 2 and above **can** be spent in the same block before [FBP10](FBP10V1_ExtraCoinbaseMaturity.md) activates on the network, if all other checks pass. From its activation on, they cannot.
 
 Provably unspendable outputs are never added to the set: those whose script starts with `OP_RETURN` (`0x6a`), and those whose script is longer than 10,000 bytes.
 
 The outputs of the genesis block are never added to the UTXO set and cannot be spent.
+
+### Disconnecting a Block
+
+When a block is removed from the active chain, the UTXO set MUST return to exactly the state before the block:
+
+1. **First restore the outputs spent** by all non-coinbase transactions of the block, with their original height and coinbase status.
+2. Then remove all outputs **created** by the block.
+
+The order matters. If a transaction spends an output created in the same block, step 1 restores that output and step 2 removes it. With the steps mixed, transaction by transaction, such an output could remain in the set after the block is gone.
 
 ### Validation Order
 
@@ -224,6 +235,7 @@ Block identifier: `00000000cbe04361b1d6de82b893a7d8419e76e99dd2073ac0db2ba0e652e
 |Ver|Date|Author|Summary|
 |---|---|---|---|
 |1|2026-12-23|C_armX, No1_NrC7|Initial version, from the Freecash 1.0.5 code.|
+|1|2026-12-23|C_armX, No1_NrC7|Corrected: some coinbase outputs can be spent in their own block before FBP10. Added block disconnection.|
 
 ## Related Protocols
 

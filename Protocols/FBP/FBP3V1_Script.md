@@ -56,11 +56,11 @@ The conventions in [FBP1](FBP1V1_Block.md#conventions) apply.
 |Schnorr signatures only|Block 1|Block 1|Block 1|
 |Strict encoding, `FORKID` required|Block 1|Block 1|Block 1|
 |`NULLFAIL`|Block 1|Block 1|Block 1|
-|`OP_CHECKDATASIG` counted as a signature operation|Block 556,767|Block 1,267,997|Block 1|
+|`OP_CHECKDATASIG` counted as a signature operation, in the count at connection only|Block 556,767|Block 1,267,997|Block 1|
 |`SIGPUSHONLY`: input scripts contain only pushes|Block 556,767|Block 1,267,997|Block 1|
 |`CLEANSTACK`: exactly one stack item remains|Block 556,767|Block 1,267,997|Block 1|
 
-`OP_CHECKDATASIG` and `OP_CHECKDATASIGVERIFY` themselves execute at **all** heights. Only their inclusion in the count changes.
+`OP_CHECKDATASIG` and `OP_CHECKDATASIGVERIFY` themselves execute at **all** heights. Only their inclusion in the count at connection changes. The context-free count includes them from block 1 ([Signature Operation Counting](#signature-operation-counting)).
 
 These rules are **not** consensus and MUST NOT be applied to blocks: minimal data pushes, minimally encoded numbers, empty dummy item for `OP_CHECKMULTISIG`, minimal `OP_IF` arguments, and rejection of upgradable `OP_NOP`s. Some of them are relay policy ([FBP9](FBP9V1_MempoolPolicy.md)).
 
@@ -103,7 +103,8 @@ The opcode count and the alternate stack are reset for each script evaluated.
 ### Values
 
 - **Boolean**: an item is false if it is empty, all zero bytes, or all zero bytes except a last byte of `80`. Results are pushed as `01` (true) or an empty item (false).
-- **Number**: little-endian magnitude, with the top bit of the last byte as the sign. Zero is the empty item. Operands may be at most **4 bytes**; a longer operand fails the script. `OP_CHECKLOCKTIMEVERIFY` and `OP_CHECKSEQUENCEVERIFY` accept up to 5 bytes. Results are computed as 64-bit integers and may be longer than 4 bytes. They then cannot be used as operands. Non-minimal encodings are accepted.
+- **Number**: little-endian magnitude, with the top bit of the last byte as the sign. Zero is the empty item. Operands may be at most **4 bytes**; a longer operand fails the script. There are two exceptions. `OP_CHECKLOCKTIMEVERIFY` and `OP_CHECKSEQUENCEVERIFY` accept up to 5 bytes. The value operand `x` of `OP_NUM2BIN` and `OP_BIN2NUM` is a byte string of any length up to the item limit. Results are computed as 64-bit integers and may be longer than 4 bytes. They then cannot be used as numeric operands. Non-minimal encodings are accepted.
+- **Minimal encoding** of a byte string, used by `OP_NUM2BIN` and `OP_BIN2NUM`: remove the sign bit from the last byte, remove all zero bytes from the end, then put the sign bit back into the top bit of the last remaining byte, or into an added byte if that bit is already used. If no byte remains, the result is the empty item, also for negative zero. The operation works on the bytes. It MUST NOT convert the input to a fixed-size integer.
 
 ### Opcodes
 
@@ -165,8 +166,8 @@ Unbalanced conditionals fail.
 |---|---|---|
 |`7e`|`OP_CAT`|`(a b -- a‖b)` Fail if the result exceeds 520 bytes.|
 |`7f`|`OP_SPLIT`|`(x n -- x[0..n] x[n..])` Fail if n < 0 or n > size.|
-|`80`|`OP_NUM2BIN`|`(x size -- out)` Minimally encode x, then widen to exactly `size` bytes, keeping the sign in the top bit of the last byte. Fail if `size` < 0 or > 520, or if x does not fit.|
-|`81`|`OP_BIN2NUM`|`(x -- n)` Minimally encode x. Fail if the result exceeds 4 bytes.|
+|`80`|`OP_NUM2BIN`|`(x size -- out)` `size` is a normal number of up to 4 bytes. x is a byte string. Minimally encode x, then widen to exactly `size` bytes, keeping the sign in the top bit of the last byte. Fail if `size` < 0 or > 520, or if x does not fit.|
+|`81`|`OP_BIN2NUM`|`(x -- n)` x is a byte string. Minimally encode x. Fail if the **result** exceeds 4 bytes. The input may be longer.|
 |`82`|`OP_SIZE`|`(x -- x n)` Size of x in bytes.|
 |`84` `85` `86`|`OP_AND` `OP_OR` `OP_XOR`|`(a b -- out)` Fail if the sizes differ.|
 |`87`|`OP_EQUAL`|`(a b -- bool)`|
@@ -183,7 +184,8 @@ Unbalanced conditionals fail.
 |`93` `94`|`OP_ADD` `OP_SUB`|a + b, a − b|
 |`96` `97`|`OP_DIV` `OP_MOD`|Division truncates toward zero. The remainder has the sign of a. Fail if b = 0.|
 |`9a` `9b`|`OP_BOOLAND` `OP_BOOLOR`|Logical and, or|
-|`9c` `9d` `9e`|`OP_NUMEQUAL` `OP_NUMEQUALVERIFY` `OP_NUMNOTEQUAL`|Numeric comparison|
+|`9c` `9e`|`OP_NUMEQUAL` `OP_NUMNOTEQUAL`|`(a b -- bool)` Numeric comparison|
+|`9d`|`OP_NUMEQUALVERIFY`|`(a b -- )` Fail if a ≠ b. Leaves no result.|
 |`9f` `a0` `a1` `a2`|`OP_LESSTHAN` `OP_GREATERTHAN` `OP_LESSTHANOREQUAL` `OP_GREATERTHANOREQUAL`|a compared with b|
 |`a3` `a4`|`OP_MIN` `OP_MAX`||
 |`a5`|`OP_WITHIN`|`(x min max -- bool)` True if min ≤ x < max.|
@@ -195,9 +197,14 @@ Unbalanced conditionals fail.
 |`a6` `a7` `a8`|`OP_RIPEMD160` `OP_SHA1` `OP_SHA256`|Replace the item with its hash.|
 |`a9` `aa`|`OP_HASH160` `OP_HASH256`|`HASH160(x)`, `H(x)`|
 |`ab`|`OP_CODESEPARATOR`|The script code for later signature checks starts after this opcode.|
-|`ac` `ad`|`OP_CHECKSIG` `OP_CHECKSIGVERIFY`|`(sig pubkey -- bool)` See below.|
-|`ae` `af`|`OP_CHECKMULTISIG` `OP_CHECKMULTISIGVERIFY`|`(dummy sig1..sigM M key1..keyN N -- bool)` See below.|
-|`ba` `bb`|`OP_CHECKDATASIG` `OP_CHECKDATASIGVERIFY`|`(sig message pubkey -- bool)` See below.|
+|`ac`|`OP_CHECKSIG`|`(sig pubkey -- bool)` See below.|
+|`ad`|`OP_CHECKSIGVERIFY`|`(sig pubkey -- )` See below.|
+|`ae`|`OP_CHECKMULTISIG`|`(dummy sig1..sigM M key1..keyN N -- bool)` See below.|
+|`af`|`OP_CHECKMULTISIGVERIFY`|`(dummy sig1..sigM M key1..keyN N -- )` See below.|
+|`ba`|`OP_CHECKDATASIG`|`(sig message pubkey -- bool)` See below.|
+|`bb`|`OP_CHECKDATASIGVERIFY`|`(sig message pubkey -- )` See below.|
+
+The `VERIFY` form of an opcode consumes the same operands as the base opcode and fails the script if the result is false. On success it leaves **no result** on the stack. `OP_CHECKLOCKTIMEVERIFY` and `OP_CHECKSEQUENCEVERIFY` are different: they leave their argument in place.
 
 **Lock time and reserved**
 
@@ -261,7 +268,7 @@ The **script code** is the script being evaluated, from just after the last exec
 The curve is secp256k1, with field prime `p`, order `n`, and generator `G`. `m` is a 32-byte message, `P` the public key, and the signature is `r ‖ s`, 32 bytes each, big-endian.
 
 1. Fail if `P` is not a valid point, `r ≥ p`, or `s ≥ n`.
-2. `e = int(SHA256(r ‖ compressed(P) ‖ m)) mod n`. `compressed(P)` is the 33-byte form, even if the key was given in the 65-byte form. SHA256 is applied **once**.
+2. `e = int(SHA256(r ‖ compressed(P) ‖ m)) mod n`. `compressed(P)` is the 33-byte form, even if the key was given in the 65-byte form. SHA256 is applied **once**. `int` reads the digest as a **big-endian** number, unlike the little-endian convention of FBP1.
 3. `R = s·G − e·P`.
 4. Fail if `R` is infinity, if `R.y` is not a quadratic residue modulo `p`, or if `R.x ≠ r`.
 
@@ -274,7 +281,7 @@ Signing: choose a nonce `k` and compute `R = k·G`. If `R.y` is not a quadratic 
 1. Check the encoding of the signature and the public key. Fail the script if either is malformed.
 2. Verify the Schnorr signature on the signature hash.
 3. If it is not valid and the signature is not empty, fail the script (`NULLFAIL`).
-4. Push the result. The `VERIFY` form fails the script if the result is false.
+4. `OP_CHECKSIG`: push the result. `OP_CHECKSIGVERIFY`: fail the script if the result is false, otherwise push nothing.
 
 ### OP_CHECKMULTISIG
 
@@ -286,13 +293,13 @@ Signing: choose a nonce `k` and compute `R = k·G`. If `R.y` is not a quadratic 
    4. If more signatures than keys remain, the result is false. Stop.
 3. If the result is false and any signature is not empty, fail the script (`NULLFAIL`).
 4. Remove all arguments, and **one more item** (the dummy). The dummy may have any content.
-5. Push the result.
+5. `OP_CHECKMULTISIG`: push the result. `OP_CHECKMULTISIGVERIFY`: fail the script if the result is false, otherwise push nothing.
 
 Keys that are never reached are not checked for encoding. Signatures must appear in the same order as their keys. The signatures are ordinary 65-byte Schnorr signatures, checked one by one. There is no bit-field dummy as in later Bitcoin Cash versions.
 
 ### OP_CHECKDATASIG
 
-As `OP_CHECKSIG`, except that the signature has no hash type byte and the signed message is `SHA256(message)`, hashed **once**.
+As `OP_CHECKSIG` and `OP_CHECKSIGVERIFY`, except that the signature has no hash type byte and the signed message is `SHA256(message)`, hashed **once**.
 
 ### OP_CHECKLOCKTIMEVERIFY
 
@@ -369,6 +376,20 @@ feffffff
 |Hash type|`41`|
 |Result|Valid|
 
+### Stack Effects
+
+Scripts in hexadecimal, evaluated with an empty `script_sig` and `CLEANSTACK` in force:
+
+|`script_pubkey`|Result|Reason|
+|---|---|---|
+|`51 51 9d 51`|Valid|`OP_NUMEQUALVERIFY` leaves nothing; the last `OP_1` remains.|
+|`51 51 9d`|Invalid|The stack is empty.|
+|`00 00 00 af 51`|Valid|Dummy, zero signatures, and zero keys are consumed.|
+|`00 00 00 af`|Invalid|The stack is empty.|
+|`05 0100000000 81 51 87`|Valid|`OP_BIN2NUM` reduces a 5-byte input to `01`.|
+|`05 0100000000 51 80 51 87`|Valid|`OP_NUM2BIN` reduces a 5-byte input to 1 byte.|
+|`05 0100000000 8b`|Invalid|`OP_1ADD` does not accept a 5-byte operand.|
+
 ### Pay to Script Hash
 
 Transaction `ae71042d25bb2ff2aa7e8c12b1ee78dd48bfeba01686e3b42c52a60b10c3cd9d`, in block 1,738,416, is the first P2SH spend on mainnet.
@@ -378,6 +399,7 @@ Transaction `ae71042d25bb2ff2aa7e8c12b1ee78dd48bfeba01686e3b42c52a60b10c3cd9d`, 
 |Ver|Date|Author|Summary|
 |---|---|---|---|
 |1|2026-12-23|C_armX, No1_NrC7|Initial version, from the Freecash 1.0.5 code.|
+|1|2026-12-23|C_armX, No1_NrC7|Corrected the stack effects of the `VERIFY` opcodes and the operand size of `OP_NUM2BIN` and `OP_BIN2NUM`. Added test scripts.|
 
 ## Related Protocols
 

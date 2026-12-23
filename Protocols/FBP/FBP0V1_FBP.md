@@ -93,7 +93,18 @@ FBP is the foundation layer of the Freeverse protocol stack:
 
 ### 1. Consensus Enforcement
 
-All FBP protocols define rules that every full node MUST enforce. Blocks or transactions violating FBP rules MUST be rejected. There is no tolerance for non-compliance — consensus rules are absolute.
+Every FBP rule belongs to one of these layers:
+
+|Layer|Documents|Effect|
+|---|---|---|
+|Consensus|FBP1 to FBP6, FBP10|Every full node MUST enforce these rules. A block that violates them MUST be rejected. There is no tolerance for non-compliance.|
+|Chain selection|FBP7|Local decision of each node about valid blocks. It does not make a block invalid for the network.|
+|Network|FBP8|Rules between peers. Violations affect the connection, not the validity of blocks.|
+|Policy|FBP9|What a node relays and mines. It MUST NOT be applied to blocks.|
+
+Consensus documents may contain text that is marked as advice, or as a property of the reference client. Such text is not a consensus rule.
+
+The consensus rules for a block are those in force for its **network** and its **height**. Some rules test the height of the parent block. Each document states the activation of its rules, and [FBP6](FBP6V1_ChainParameters.md#activation-heights) lists them all. A rule MUST NOT be applied to blocks below its activation.
 
 ### 2. Fork Management
 
@@ -104,11 +115,13 @@ FBP changes that are not backward-compatible constitute a **hard fork** and MUST
 FBP protocols evolve through versioning:
 - The version number is incremented for each change.
 - All previous versions remain documented for historical reference.
-- Active nodes MUST implement the latest version of each FBP protocol.
+- Active nodes MUST implement the latest version of each FBP consensus protocol, and MUST still validate each block with the rules that were in force at its height.
 
 ### 4. Reference Client
 
 The Freecash reference client implementation is the authoritative interpretation of FBP protocols. In case of ambiguity between the protocol document and the reference client, the reference client behavior prevails until the protocol document is updated.
+
+The documents FBP1 to FBP10 of 2026-12-23 describe Freecash release 1.0.5 (commit `84e61d98e`) and the later changes up to commit `e3eb332ee`, which are not released yet. Where the two differ, the document says so.
 
 ### 5. Activation
 

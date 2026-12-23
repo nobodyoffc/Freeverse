@@ -94,7 +94,7 @@ The table gives the **first block** to which each rule applies.
 |Exact public fund payment|FBP5|6,601|6,601|6,601|
 |Minimum transaction size 100 bytes|FBP2|556,766|1,267,996|0|
 |Canonical transaction ordering|FBP1|556,767|1,267,997|1|
-|`SIGPUSHONLY`, `CLEANSTACK`, `OP_CHECKDATASIG` counted|FBP3|556,767|1,267,997|1|
+|`SIGPUSHONLY`, `CLEANSTACK`, `OP_CHECKDATASIG` counted at connection|FBP3|556,767|1,267,997|1|
 |`OP_RETURN` up to 4,004 bytes, one per transaction|FBP2|637,600|Not enforced|Not enforced|
 |Maturity for coinbase outputs 2 and above|FBP10|3,700,000|280,000|0|
 
@@ -170,6 +170,7 @@ A node MAY skip script execution for ancestors of a block that its developers ha
 |Ver|Date|Author|Summary|
 |---|---|---|---|
 |1|2026-12-23|C_armX, No1_NrC7|Initial version, from the Freecash 1.0.5 code and its later corrections.|
+|1|2026-12-23|C_armX, No1_NrC7|Clarified the activation of the `OP_CHECKDATASIG` count.|
 
 ## Related Protocols
 

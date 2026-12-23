@@ -56,7 +56,7 @@ The conventions in [FBP1](FBP1V1_Block.md#conventions) apply. "Next block" is th
 |Maximum input script size|1,650 bytes|—|
 |Maximum signature operations per transaction|4,000|—|
 |Maximum signature operations in a redeem script|15|—|
-|`OP_RETURN` script size|Consensus limit|`-datacarriersize` (can only reduce it)|
+|`OP_RETURN` script size|223 or 4,004 bytes (see rule 12)|`-datacarriersize` (can only reduce it)|
 |Mempool size|300 MB|`-maxmempool`|
 |Mempool expiry|336 hours|`-mempoolexpiry`|
 |Ancestors, descendants (including the transaction)|25 each|`-limitancestorcount`, `-limitdescendantcount`|
@@ -74,7 +74,7 @@ A transaction is accepted into the mempool only if all of these hold:
 
 4. It is *standard* (see below). On mainnet this cannot be turned off.
 
-5. **Every** coinbase output that it spends is mature. This includes outputs with index 2 and above, with a maturity of 14,400 blocks, even before [FBP10](FBP10V1_ExtraCoinbaseMaturity.md) activates. Freecash 1.0.5 does not apply this rule to those outputs.
+5. **Every** coinbase output that it spends is mature. This includes outputs with index 2 and above, with the maturity of output 0 on the network (14,400 blocks on mainnet and testnet, 100 on regtest), even before [FBP10](FBP10V1_ExtraCoinbaseMaturity.md) activates. Freecash 1.0.5 does not apply this rule to those outputs.
 
 6. Its fee is at least the minimum relay fee, and at least the current minimum fee of a full mempool.
 
@@ -96,11 +96,15 @@ A transaction is accepted into the mempool only if all of these hold:
 
     |Type|Script|
     |---|---|
-    |Public key hash|`76 a9 14 <20 bytes> 88 ac`|
-    |Public key|`<33 or 65 bytes> ac`|
+    |Public key hash|`76 a9 <20 bytes> 88 ac`|
+    |Public key|`<33 to 65 bytes> ac`|
     |Script hash|`a9 14 <20 bytes> 87`|
-    |Multisignature|`m <keys> n ae`, with 1 ≤ m ≤ n ≤ 3|
-    |Data|`6a` followed only by pushes, within the `OP_RETURN` size limit|
+    |Multisignature|`m <n pushes of 33 to 65 bytes> n ae`, with 1 ≤ m ≤ n ≤ 3|
+    |Data|`6a` followed only by pushes, within the size limit below|
+
+    The pushes in the public key hash, public key, and multisignature forms may use any push opcode. The content of keys is not checked.
+
+    The size limit for data scripts is 223 bytes while the height of the **tip** is below 637,600, and 4,004 bytes from then on. The consensus limit depends on the height of the **block** that contains the transaction. The two differ for one block: with the tip at 637,599, a data script of 224 bytes is not relayed, but is valid in block 637,600.
 
 13. There is at most one data output, at any height.
 
@@ -110,7 +114,7 @@ A transaction is accepted into the mempool only if all of these hold:
 
     This is 546 for a public key hash output and 540 for a script hash output. Data outputs are never dust.
 
-15. Every spent output has one of the forms in rule 12. For script hash outputs, the redeem script has at most 15 signature operations.
+15. Every spent output has one of the forms in rule 12, but without the limit of 3 keys: a multisignature output with up to 16 keys can be spent, although creating one with more than 3 is not standard. For script hash outputs, the redeem script has at most 15 signature operations.
 
 ### Additional Script Rules
 
@@ -133,7 +137,7 @@ These are applied to mempool transactions, and never to blocks:
 
 18. When the mempool is full, the transactions with the lowest fee rate, counted with their descendants, are removed first, and the minimum fee rises for a time.
 
-19. When the rules for the next block change at an activation height, all mempool transactions MUST be checked again.
+19. When the rules for the next block change at an activation height, a node SHOULD check all mempool transactions again. The reference client does so only when the **script** rules change (block 556,767 on mainnet). A miner MUST in any case include only transactions that are valid for the new block.
 
 ### Block Assembly
 
@@ -147,7 +151,7 @@ These are applied to mempool transactions, and never to blocks:
 
 ### Activation
 
-Policy has no activation height. The `OP_RETURN` size limit follows the consensus limit for the next block.
+Policy has no activation height. The `OP_RETURN` size limit changes when the tip reaches block 637,600 (rule 12).
 
 ## Examples
 
@@ -166,6 +170,7 @@ Policy has no activation height. The `OP_RETURN` size limit follows the consensu
 |Ver|Date|Author|Summary|
 |---|---|---|---|
 |1|2026-12-23|C_armX, No1_NrC7|Initial version, from the Freecash 1.0.5 code and its later corrections.|
+|1|2026-12-23|C_armX, No1_NrC7|Corrected the `OP_RETURN` limit at activation, the standard forms, and mempool rechecking.|
 
 ## Related Protocols
 

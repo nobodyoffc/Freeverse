@@ -52,11 +52,12 @@ The conventions in [FBP1](FBP1V1_Block.md#conventions) apply.
 |---|---|---|---|
 |Initial miner subsidy|2,500,000,000 satoshi (25 FCH)|Same|Same|
 |Initial public fund reward|2,500,000,000 satoshi (25 FCH)|Same|Same|
-|Era length|576,000 blocks (400 days)|576,000|150|
+|Era length (`ERA_LENGTH`)|576,000 blocks (400 days)|576,000|150|
 |Last era with a change|21|21|21|
 |Exact fund payment required above block|6,600|6,600|6,600|
-|Maturity of output 0|14,400 blocks (10 days)|14,400|100|
-|Maturity of output 1 (public fund)|144,000 blocks (100 days)|144,000|110|
+|Maturity of output 0 (`MINER_MATURITY`)|14,400 blocks (10 days)|14,400|100|
+|Maturity of output 1 (`FUND_MATURITY`)|144,000 blocks (100 days)|144,000|110|
+|Maturity of outputs 2 and above|`MINER_MATURITY`, from block 3,700,000|From block 280,000|From block 0|
 
 ### Public Fund Address
 
@@ -70,7 +71,7 @@ The reference client also calls this output the "dev reward" in names and error 
 
 ### Reward Schedule
 
-`era = N / 576000` (integer division), where N is the block height. If `era > 21`, use `era = 21`.
+`era = min(21, floor(N / ERA_LENGTH))`, where N is the block height and `ERA_LENGTH` is the value for the network.
 
 ```
 subsidy(0)     = 2,500,000,000
@@ -79,6 +80,8 @@ fund(e)        = floor(2,500,000,000 / 2^e)         public fund, reduced by 50%
 ```
 
 `subsidy` MUST be computed step by step with rounding down at each step. Computing `2,500,000,000 × 0.8^e` directly gives different results.
+
+The first blocks below are for mainnet and testnet. On regtest, the first block of an era is `era × 150`.
 
 |Era|First block|Miner subsidy (satoshi)|Public fund (satoshi)|
 |---|---|---|---|
@@ -127,7 +130,9 @@ For every block except genesis:
    |---|---|
    |Pay to public key hash|`76 a9 14 <HASH160> 88 ac`|
    |Pay to public key|`<public key> ac`, with a 33-byte key (`02`, `03`) or 65-byte key (`04`, `06`, `07`)|
-   |Bare multisignature|`m <keys> n ae` with 1 ≤ m ≤ n ≤ 16, n pushes of 33 to 65 bytes, exactly one of them a valid public key|
+   |Bare multisignature|`m <keys> n ae`, with m and n as `OP_1` to `OP_16`, m ≤ n, and n pushes of 33 to 65 bytes, exactly one of which is a key as defined below|
+
+   In this rule, a push is a *key* if it is 33 bytes long and begins with `02` or `03`, or 65 bytes long and begins with `04`, `06`, or `07`. This is a test of length and first byte only. A validator MUST NOT check whether the key is a point on the curve. In a multisignature script, the other pushes count toward n but are otherwise ignored. A script with two keys does not qualify, even if both are the same. This test is different from the key encoding rule in [FBP3](FBP3V1_Script.md#signature-encoding).
 
    In all three forms, the hash or key may be pushed with any push opcode that gives the same bytes. For example, `76 a9 4c 14 <HASH160> 88 ac` also qualifies. A validator MUST therefore parse the script and MUST NOT compare it with one fixed byte string.
 
@@ -145,11 +150,11 @@ For every block except genesis:
 
 For a transaction in block N that spends a coinbase output created in block C, let `depth = N − C`:
 
-9. Output 0: `depth` MUST be at least 14,400.
+9. Output 0: `depth` MUST be at least `MINER_MATURITY`.
 
-10. Output 1: `depth` MUST be at least 144,000.
+10. Output 1: `depth` MUST be at least `FUND_MATURITY`.
 
-11. Outputs with index 2 and above: in Freecash 1.0.5 there is **no** maturity requirement in blocks. [FBP10](FBP10V1_ExtraCoinbaseMaturity.md) introduces one from block 3,700,000 on mainnet.
+11. Outputs with index 2 and above: in Freecash 1.0.5 there is **no** maturity requirement in blocks. They can even be spent in the block that creates them (`depth` 0). [FBP10](FBP10V1_ExtraCoinbaseMaturity.md) requires `MINER_MATURITY` from its activation height, which is 3,700,000 on mainnet.
 
 ### Activation
 
@@ -167,9 +172,13 @@ A block at height 3,501,495 with 20,000 satoshi in fees is in era 6 (3,501,495 /
 |All outputs may total at most|655,360,000 + 39,062,500 + 20,000 = 694,442,500|
 |Outputs 0, 2, 3, … may total at most|655,380,000|
 
+### Regtest Reward
+
+Block 150 on regtest is in era 1: the miner subsidy is 2,000,000,000 satoshi and the public fund reward is 1,250,000,000 satoshi.
+
 ### Maturity
 
-A coinbase created in block 1,000,000:
+A coinbase created in block 1,000,000 on mainnet:
 
 |Output|First block that can spend it|
 |---|---|
@@ -185,6 +194,7 @@ In all blocks from 1 to 3,501,495, output 1 uses the pay to public key hash form
 |Ver|Date|Author|Summary|
 |---|---|---|---|
 |1|2026-12-23|C_armX, No1_NrC7|Initial version, from the Freecash 1.0.5 code.|
+|1|2026-12-23|C_armX, No1_NrC7|Corrected the era and maturity rules for regtest. Defined the key test for the fund output.|
 
 ## Related Protocols
 

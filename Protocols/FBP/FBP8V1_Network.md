@@ -64,6 +64,12 @@ Nodes communicate over TCP, without encryption. Every message has a 24-byte head
 
 ### Common Structures
 
+In this document:
+
+- Every *count* and every *string length* is a CompactSize ([FBP1](FBP1V1_Block.md#conventions)).
+- A *bool* is one byte, `00` or `01`.
+- Integers are little-endian, except the port.
+
 **Network address**
 
 |Field|Size|Description|
@@ -82,7 +88,7 @@ Nodes communicate over TCP, without encryption. Every message has a 24-byte head
 |3|Filtered block (BIP37), in `getdata` only|
 |4|Compact block (BIP152), in `getdata` only|
 
-**Block locator**: `version` (int32, ignored) ‖ CompactSize count ‖ block identifiers, from the newest to genesis. Start at the tip and go back one block at a time. After more than 10 entries, double the step each time. The last entry is always genesis.
+**Block locator**: `version` (int32, ignored) ‖ CompactSize count ‖ block identifiers, from the newest to genesis. The distances from the tip are 0, 1, 2, … 11, then 13, 17, 25, 41, and so on: after the twelfth entry the step is 2 and doubles each time. A distance beyond genesis is replaced by genesis, which is always the last entry.
 
 ### Services
 
@@ -116,9 +122,19 @@ The reference client keeps an outbound connection only to a peer that offers `NE
 |`start_height`|int32|Height of the sender's active chain|
 |`relay`|bool|If false, transactions are not announced until a filter is set|
 
-The fields from `addr_from` on may be missing in messages from old peers. The version used on the connection is the lower of the two. Peers below 31800 are disconnected.
+The fields from `addr_from` on may be missing in messages from old peers. If `relay` is missing, it is true. The version used on the connection is the lower of the two. Peers below 31800 are disconnected.
 
-After `verack`, the reference client sends `sendheaders` and `sendcmpct` (announce = 0, version = 1).
+Some messages depend on the version of the peer:
+
+|Peer version|Behavior|
+|---|---|
+|60000 or lower|`ping` has an empty payload and gets no `pong`|
+|60001 or higher|`ping` has a nonce and is answered by `pong`|
+|70012 or higher|`sendheaders` may be sent|
+|70013 or higher|`feefilter` may be sent|
+|70014 or higher|`sendcmpct` may be sent|
+
+After `verack`, the reference client sends `sendheaders` and `sendcmpct` (announce = 0, version = 1) to peers that support them.
 
 ### Adjusted Time
 
@@ -142,12 +158,12 @@ The *adjusted time* used in [FBP1](FBP1V1_Block.md#header-rules), rule 5, is the
 |`notfound`|Count, inventory|Requested transactions that are not available|
 |`tx`|Transaction|One transaction|
 |`block`|Block|One block|
-|`getblocks`|Locator, stop hash|Request `inv` of up to 500 blocks after the locator|
-|`getheaders`|Locator, stop hash|Request headers|
+|`getblocks`|Locator, stop hash|Request `inv` of up to 500 blocks after the locator. The stop block is **not** included.|
+|`getheaders`|Locator, stop hash|Request headers. The stop block **is** included.|
 |`headers`|Count, headers|At most 2,000. Each 80-byte header is followed by a **zero byte** (an empty transaction count).|
 |`sendheaders`|Empty|Announce new blocks to me with `headers`|
 |`mempool`|Empty|Request `inv` of the mempool. Requires `BLOOM`.|
-|`ping`|nonce (uint64)|Keep-alive|
+|`ping`|nonce (uint64), or empty (see above)|Keep-alive|
 |`pong`|nonce (uint64)|Answer with the same nonce|
 |`feefilter`|int64|Do not announce transactions below this fee rate (satoshi per 1,000 bytes)|
 |`reject`|See below|Reports a rejected message|
@@ -172,7 +188,8 @@ The *adjusted time* used in [FBP1](FBP1V1_Block.md#header-rules), rule 5, is the
 1. Send `getheaders` with a locator and a zero stop hash.
 2. Check the `headers` answer: each header MUST connect to the previous one and satisfy the header rules of FBP1.
 3. If it holds exactly 2,000 headers, ask again with a locator from the last header.
-4. An answer to `getheaders` starts after the first locator entry on the sender's active chain. If the locator is empty, the answer is the single header named by the stop hash.
+4. An answer to `getheaders` starts after the first locator entry on the sender's active chain. It ends with the stop block, if the stop hash is not zero and is reached, or after 2,000 headers.
+5. If the locator has no entries, the answer is the single header named by the stop hash. If that block is unknown, or is a stale block that the node does not serve (see [Block Download](#block-download)), there is **no answer**.
 
 The reference client does not answer `getheaders` during its own initial synchronization.
 
@@ -202,18 +219,23 @@ A node that receives an `inv` for an unknown block SHOULD answer with `getheader
 
 The format is BIP152 version 1, with `txid`-based short identifiers.
 
-**`cmpctblock`**: header (80) ‖ nonce (uint64) ‖ count ‖ short identifiers (6 bytes each) ‖ count ‖ prefilled transactions (CompactSize index ‖ transaction).
+**`cmpctblock`**: header (80) ‖ nonce (uint64) ‖ count ‖ short identifiers (6 bytes each) ‖ count ‖ prefilled transactions (differential index ‖ transaction).
 
 Short identifier of a transaction:
 
 1. `k = SHA256(header ‖ nonce)`, hashed **once**. `k0` and `k1` are its first two 8-byte little-endian integers.
-2. `id = SipHash-2-4(k0, k1, txid) & 0xffffffffffff`
+2. `id = SipHash-2-4(k0, k1, txid) & 0xffffffffffff`, sent as its 6 low bytes, little-endian.
 
-Indexes are *differential*: each is the difference from the previous index, minus 1. The first is the index itself. The coinbase is always prefilled by the reference client.
+Indexes are *differential* and encoded as CompactSize: each is the difference from the previous index, minus 1. The first is the index itself. The coinbase is always prefilled by the reference client.
 
 **`getblocktxn`**: block identifier ‖ count ‖ differential indexes. **`blocktxn`**: block identifier ‖ count ‖ transactions.
 
-The reference client serves `cmpctblock` for the last 5 blocks and `blocktxn` for the last 10. For older blocks it sends the full `block`.
+With `d` the depth below the tip (0 for the tip), the reference client answers a request for:
+
+- a compact block with `cmpctblock` if `d ≤ 5` **and** the time of its tip is greater than the adjusted time minus 1,200 seconds (20 block intervals);
+- `getblocktxn` with `blocktxn` if `d ≤ 10`.
+
+Otherwise it sends the full `block`. A node MUST accept a full block as the answer to either request.
 
 A block rebuilt from a compact block may fail because two short identifiers collide. A node MUST then request the full block and MUST NOT treat the header as invalid.
 
@@ -273,6 +295,7 @@ a8ee52e6a02bdbc03a07d29de9769e41d8a793b882ded6b16143e0cb00000000  genesis
 |Ver|Date|Author|Summary|
 |---|---|---|---|
 |1|2026-12-23|C_armX, No1_NrC7|Initial version, from the Freecash 1.0.5 code.|
+|1|2026-12-23|C_armX, No1_NrC7|Clarified encodings, the locator, old peer versions, stop hashes, and compact block limits.|
 
 ## Related Protocols
 
