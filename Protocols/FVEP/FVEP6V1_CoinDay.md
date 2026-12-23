@@ -145,7 +145,7 @@ Step 3: CDD      = floor( product / 100000000 )
 
 The multiplication in Step 2 is performed in satoshi (before dividing by 100,000,000) to preserve precision. This avoids floating-point errors.
 
-> **Note on overflow**: `value` (long, max ~9.2 × 10¹⁸) multiplied by `age_days` can overflow a 64-bit signed integer for very large or very old Cash. In practice, the total supply of FCH (~2.1 × 10⁹ FCH = ~2.1 × 10¹⁷ satoshi) and realistic ages (< 10,000 days) keep the product within safe bounds. Implementations MAY use `BigInteger` for safety.
+> **Note on overflow**: `value × age_days` can exceed a 64-bit signed integer (max ~9.22 × 10¹⁸). The FCH supply is about 1.0 × 10⁸ FCH (~1.0 × 10¹⁶ satoshi) after block 12,096,000 and then grows by about 1.33 × 10⁵ FCH per 576,000 blocks ([FBP5](../FBP/FBP5V1_BlockReward.md#supply)). A single Cash can hold at most 7.2 × 10⁷ FCH (7.2 × 10¹⁵ satoshi, [FBP2](../FBP/FBP2V1_Transaction.md#parameters)), for which the product overflows after 1,281 days. At an age of 10,000 days, the product is safe only for a Cash of up to about 9.2 × 10⁶ FCH. Cashes this large are unlikely, but consensus rules allow them, so implementations SHOULD use 128-bit integers or `BigInteger` for the product.
 
 #### Time Source
 
@@ -245,6 +245,7 @@ This shows that CDD has a minimum resolution — very small amounts need to be h
 |---|---|---|
 |1|2026-03-22|Initial version. Defines CoinDay (CD) and CoinDay Destroyed (CDD) based on UTXO value and time.|
 |1|2026-06-06|Switched the time basis from block timestamps to block heights (1 day = 1440 blocks) for determinism and manipulation resistance. CD/CDD now use `birthHeight`/`spendHeight`.|
+|1|2026-12-23|Corrected the FCH supply and the safe range in the note on overflow. The formulas are unchanged.|
 
 ## Related Protocols
 
