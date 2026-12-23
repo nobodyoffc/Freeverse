@@ -3,8 +3,7 @@ package fudp.security;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.BitSet;
-import java.util.Collection;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -13,10 +12,10 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Replay attack protection using sliding window.
  * <p>
- * Windows are keyed by connectionId (not peerId) to support multiple
- * simultaneous connections from the same FID. Each connection has its own
- * independent packet number sequence starting from 0, so replay detection
- * must be scoped per connection.
+ * Windows are keyed by the sender and the connection ID the sender stamps: each
+ * of a peer's connections has its own packet number sequence starting from 0.
+ * They outlive our connection object, so closing a connection does not make its
+ * recent packets acceptable again.
  * <p>
  * This implementation includes peer restart detection via Session Epoch:
  * Each node generates a random Session Epoch at startup.
@@ -47,15 +46,27 @@ public class ReplayProtection {
     public static final long MAX_TIMESTAMP_TOLERANCE_MS = 3_600_000L;
 
     /** Default global cap on the number of replay-protection windows.
-     *  Each window allocates a 65 536-bit BitSet (~8 KB) so 4 096 windows ≈ 32 MB.
+     *  Each window allocates a 65 536-bit bitmap (8 KB) so 4 096 windows ≈ 32 MB.
      *  Past this cap, the least recently touched window is evicted. */
     public static final int DEFAULT_MAX_WINDOWS = 4096;
 
-    // Per-connection packet windows (keyed by connectionId), bounded LRU.
+    /** A window unused for this long is dropped (never sooner than twice the
+     *  timestamp tolerance: until then it is what stops a replay). */
+    static final long WINDOW_IDLE_MS = 10 * 60_000L;
+
+    /**
+     * What identifies a packet-number space: the sender, and the connection ID
+     * the sender stamps in its headers. Keyed by OUR connection instead, the
+     * window died with it: once a connection closed or was rebuilt, every packet
+     * captured in the last minute was accepted, and executed, again.
+     */
+    private record WindowKey(String peerId, long remoteConnId) {}
+
+    // Per-connection packet windows, bounded LRU.
     // We use access-ordered LinkedHashMap under a lock rather than
     // ConcurrentHashMap so eviction order is well-defined. The receive path
     // is single-threaded (Protocol.receiveLoop), so contention is minimal.
-    private final LinkedHashMap<Long, PacketWindow> windows;
+    private final LinkedHashMap<WindowKey, PacketWindow> windows;
     private final int maxWindows;
     private final long timestampToleranceMs;
     private final AtomicLong evictionCount = new AtomicLong();
@@ -104,7 +115,49 @@ public class ReplayProtection {
         OK,
         DUPLICATE,
         INVALID_TIMESTAMP,
-        PEER_RESTART  // Indicates peer restart detected via session epoch change
+        PEER_RESTART,  // Indicates peer restart detected via session epoch change
+        /** No timestamp and no window to check it against: could be a replay of any age. */
+        UNVERIFIED
+    }
+
+    /**
+     * @param newest the packet has the highest number seen on its connection. Only
+     *        such a packet says where the peer is now (path migration); a delayed
+     *        one must not move the connection back.
+     */
+    public record Verdict(CheckResult result, boolean newest) {}
+
+    /**
+     * Judge an authenticated packet BEFORE it changes any state, and record it.
+     *
+     * @param peerId       the authenticated sender
+     * @param remoteConnId the connection ID in the packet's header
+     * @param timestamp    the packet's timestamp, or null if it carries none (only
+     *                     ACK-only packets of older senders). Without one its age is
+     *                     unknown, so it is judged only against an existing window
+     *                     and never opens one.
+     * @param sessionEpoch the epoch in the packet, 0 if omitted
+     */
+    public synchronized Verdict check(String peerId, long remoteConnId, long packetNumber,
+                                      Long timestamp, long sessionEpoch) {
+        long now = System.currentTimeMillis();
+        WindowKey key = new WindowKey(peerId, remoteConnId);
+        if (timestamp == null) {
+            PacketWindow known = windows.get(key);
+            if (known == null) return new Verdict(CheckResult.UNVERIFIED, false);
+        } else if (outOfTolerance(timestamp, now)) {
+            return new Verdict(CheckResult.INVALID_TIMESTAMP, false);
+        }
+        PacketWindow window = getOrCreateWindow(key, now);
+        long before = window.getHighestPacketNumber();
+        CheckResult result = record(key, window, packetNumber, sessionEpoch);
+        return new Verdict(result, result == CheckResult.PEER_RESTART
+                || (result == CheckResult.OK && packetNumber > before));
+    }
+
+    /** The subtraction may overflow, so compare against the bounds instead. */
+    private boolean outOfTolerance(long timestamp, long now) {
+        return timestamp < now - timestampToleranceMs || timestamp > now + timestampToleranceMs;
     }
 
     /**
@@ -118,44 +171,21 @@ public class ReplayProtection {
      * @return Result of the check
      */
     public CheckResult checkAndRecord(long connectionId, long packetNumber, long timestamp, long sessionEpoch) {
-        // Check timestamp
-        long now = System.currentTimeMillis();
-        if (Math.abs(timestamp - now) > timestampToleranceMs) {
-            return CheckResult.INVALID_TIMESTAMP;
-        }
+        return check("", connectionId, packetNumber, timestamp, sessionEpoch).result();
+    }
 
-        // Get or create window for this connection (bounded LRU).
-        PacketWindow window = getOrCreateWindow(connectionId);
-
+    private CheckResult record(WindowKey key, PacketWindow window, long packetNumber, long sessionEpoch) {
         // Check for peer restart via session epoch change
         if (window.detectAndHandleSessionEpochChange(sessionEpoch)) {
             log.info("[ReplayProtection] Detected peer restart for connection {} via session epoch change. " +
                             "Old epoch={}, new epoch={}",
-                    connectionId, window.getPreviousSessionEpoch(), sessionEpoch);
+                    key, window.getPreviousSessionEpoch(), sessionEpoch);
             // Window already reset atomically inside detectAndHandleSessionEpochChange()
             window.checkAndRecord(packetNumber);
             return CheckResult.PEER_RESTART;
         }
 
         return window.checkAndRecord(packetNumber) ? CheckResult.OK : CheckResult.DUPLICATE;
-    }
-
-    /**
-     * Remove window for a single connection.
-     */
-    public synchronized void removeConnection(long connectionId) {
-        windows.remove(connectionId);
-    }
-
-    /**
-     * Remove windows for all connections of a peer.
-     *
-     * @param connectionIds the connection IDs belonging to the peer
-     */
-    public synchronized void removeAllForPeer(Collection<Long> connectionIds) {
-        for (Long connId : connectionIds) {
-            windows.remove(connId);
-        }
     }
 
     /**
@@ -169,26 +199,35 @@ public class ReplayProtection {
      * Get an existing window (promoting it in LRU order) or create a new one,
      * evicting the eldest entry if the cap is exceeded.
      */
-    private synchronized PacketWindow getOrCreateWindow(long connectionId) {
-        PacketWindow w = windows.get(connectionId); // promotes in access order
+    private PacketWindow getOrCreateWindow(WindowKey key, long now) {
+        PacketWindow w = windows.get(key); // promotes in access order
         if (w != null) {
+            w.lastUsedMs = now;
             return w;
+        }
+        // Windows outlive their connections, so let idle ones go. Eldest first,
+        // so this stops at the first one still in use.
+        long cutoff = now - Math.max(WINDOW_IDLE_MS, 2 * timestampToleranceMs);
+        for (Iterator<PacketWindow> it = windows.values().iterator(); it.hasNext(); ) {
+            if (it.next().lastUsedMs >= cutoff) break;
+            it.remove();
         }
         if (windows.size() >= maxWindows) {
             // Evict eldest (LRU)
-            Iterator<Map.Entry<Long, PacketWindow>> it = windows.entrySet().iterator();
+            Iterator<Map.Entry<WindowKey, PacketWindow>> it = windows.entrySet().iterator();
             if (it.hasNext()) {
-                Map.Entry<Long, PacketWindow> eldest = it.next();
+                Map.Entry<WindowKey, PacketWindow> eldest = it.next();
                 it.remove();
                 long n = evictionCount.incrementAndGet();
                 if (n <= 5 || n % 1000 == 0) {
-                    log.warn("[ReplayProtection] Evicted LRU window for connectionId={} (count={}, cap={})",
+                    log.warn("[ReplayProtection] Evicted LRU window for {} (count={}, cap={})",
                             eldest.getKey(), n, maxWindows);
                 }
             }
         }
         w = new PacketWindow();
-        windows.put(connectionId, w);
+        w.lastUsedMs = now;
+        windows.put(key, w);
         return w;
     }
 
@@ -199,10 +238,25 @@ public class ReplayProtection {
         private long highestPacketNumber = -1;
         private long sessionEpoch = 0;           // Current known session epoch
         private long previousSessionEpoch = 0;   // For logging
-        private final BitSet receivedBitmap;
+        private long lastUsedMs;
+        // One bit per packet number, at (number mod WINDOW_SIZE). Moving the window
+        // forward clears only the numbers it takes in; shifting the whole bitmap
+        // instead cost ~70 us per packet on the one receive thread.
+        private final long[] received = new long[(int) (WINDOW_SIZE / 64)];
 
-        public PacketWindow() {
-            this.receivedBitmap = new BitSet((int) WINDOW_SIZE);
+        private boolean isMarked(long packetNumber) {
+            int bit = (int) (packetNumber % WINDOW_SIZE);
+            return (received[bit >>> 6] & (1L << bit)) != 0;
+        }
+
+        private void mark(long packetNumber) {
+            int bit = (int) (packetNumber % WINDOW_SIZE);
+            received[bit >>> 6] |= 1L << bit;
+        }
+
+        private void unmark(long packetNumber) {
+            int bit = (int) (packetNumber % WINDOW_SIZE);
+            received[bit >>> 6] &= ~(1L << bit);
         }
 
         /**
@@ -214,6 +268,8 @@ public class ReplayProtection {
          * @return true if peer restart was detected (session epoch changed)
          */
         public synchronized boolean detectAndHandleSessionEpochChange(long newSessionEpoch) {
+            // Omitted (the peer stops sending it once we have confirmed it): not a change
+            if (newSessionEpoch == 0) return false;
             // First packet on this connection
             if (sessionEpoch == 0) {
                 sessionEpoch = newSessionEpoch;
@@ -238,7 +294,7 @@ public class ReplayProtection {
 
         public synchronized void reset() {
             highestPacketNumber = -1;
-            receivedBitmap.clear();
+            Arrays.fill(received, 0L);
         }
 
         public synchronized boolean checkAndRecord(long packetNumber) {
@@ -249,7 +305,7 @@ public class ReplayProtection {
             // First packet
             if (highestPacketNumber < 0) {
                 highestPacketNumber = packetNumber;
-                receivedBitmap.set(0);
+                mark(packetNumber);
                 return true;
             }
 
@@ -260,30 +316,24 @@ public class ReplayProtection {
 
             // Packet within current window
             if (packetNumber <= highestPacketNumber) {
-                int offset = (int) (highestPacketNumber - packetNumber);
-                if (receivedBitmap.get(offset)) {
+                if (isMarked(packetNumber)) {
                     return false; // Already received (replay)
                 }
-                receivedBitmap.set(offset);
+                mark(packetNumber);
                 return true;
             }
 
-            // New highest packet - slide window
-            long shift = packetNumber - highestPacketNumber;
-
-            if (shift >= WINDOW_SIZE) {
-                receivedBitmap.clear();
+            // New highest packet - move the window forward
+            if (packetNumber - highestPacketNumber >= WINDOW_SIZE) {
+                Arrays.fill(received, 0L);
             } else {
-                for (int i = (int) (WINDOW_SIZE - 1); i >= shift; i--) {
-                    receivedBitmap.set(i, receivedBitmap.get((int) (i - shift)));
-                }
-                for (int i = 0; i < shift; i++) {
-                    receivedBitmap.clear(i);
+                for (long pn = highestPacketNumber + 1; pn < packetNumber; pn++) {
+                    unmark(pn);
                 }
             }
 
             highestPacketNumber = packetNumber;
-            receivedBitmap.set(0);
+            mark(packetNumber);
             return true;
         }
 

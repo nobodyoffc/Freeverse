@@ -217,6 +217,11 @@ public class Packet {
         return false;
     }
 
+    /** True if nothing in the packet needs protection from replay by age: ACKs and padding only. */
+    public boolean isAckOnly() {
+        return !isAckEliciting() && !hasDatagram() && !hasStopSending();
+    }
+
     /**
      * Get the total size of all frames
      */

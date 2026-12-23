@@ -94,7 +94,7 @@ Type codes not listed above are reserved. The Java reference implementation reje
 
 Bytes 1 through 8 of the envelope carry an 8-byte message identifier encoded as a big-endian unsigned 64-bit integer. The Message ID serves two purposes:
 
-1. **Correlation.** Response and acknowledgment messages reference the Message ID of the originating message to associate the two.
+1. **Correlation.** Response and acknowledgment messages reference the Message ID of the originating message to associate the two. A RESPONSE, ERROR, PONG or NOTIFY_ACK MUST be accepted only from the peer the original message was sent to: IDs are not secret and often predictable, so without this check any connected peer could answer in another's place. Likewise, the sender of a request chooses its ID, so a responder MUST identify a request by peer and Message ID together, or it may send one peer's response to another.
 2. **Deduplication.** Implementations MAY use the Message ID to detect and discard duplicate messages at the application layer.
 
 Implementations SHOULD generate Message IDs using monotonically increasing values or cryptographically random 64-bit values. The value 0x0000000000000000 is reserved and MUST NOT be used as a Message ID.
@@ -160,7 +160,7 @@ Payload:
 
 ```
 Error Payload {
-  Error Code (varint),
+  Error Code (4 bytes, big-endian int32),
   Error Message Length (varint),
   Error Message (UTF-8 bytes)
 }
@@ -222,7 +222,7 @@ The receiver MUST respond with a PONG message.
 
 #### PONG (0x31)
 
-Payload: 8 bytes containing the timestamp echoed from the corresponding PING message, encoded identically. The Message ID of the PONG envelope SHOULD match the Message ID of the corresponding PING.
+Payload: the timestamp echoed from the corresponding PING message (8 bytes, encoded identically), the responder's own time when it replied (8 bytes, the same encoding), then optional info: its length (varint, 0 if there is none) and its bytes. The Message ID of the PONG envelope SHOULD match the Message ID of the corresponding PING.
 
 The round-trip time can be computed by subtracting the echoed timestamp from the current time upon receiving the PONG.
 
@@ -243,7 +243,7 @@ To peek at the message type without performing a full decode, read only byte 0 o
 
 Steps 5–6 describe the payload as bytes to be read and then decoded; an implementation SHOULD decode the payload directly from the reassembled buffer's payload slice rather than copying it out first (§Receive-Side Memory Management).
 
-Multiple messages MAY be sent sequentially on a single stream. After decoding one message, the next message (if any) begins immediately at the next byte. End-of-stream (FIN) indicates that no further messages will be sent.
+A stream carries exactly one message, and FIN follows its last byte. A reply is a separate message on a new stream. Senders MUST NOT put a second message on a stream.
 
 ## Security Considerations
 
@@ -297,6 +297,7 @@ This is a receiver-local implementation concern: the wire format is unchanged, a
 |1 (rev)|2026-12-08|Request Timeout: added Stalled response streams — a response stream with no in-order progress for a stall period (counted only while packets arrive), or over the receiver's out-of-order buffer cap, is abandoned (FUDP2) and its pending request, identified from the envelope's Type and Message ID bytes, fails at once instead of waiting while out-of-order frames or unrelated traffic from the same peer keep the idle deadline alive. Wire format unchanged. Discovered via an out-of-memory crash downloading a large file over a very lossy network. Added Abandoned transfers: a responder whose transport abandons its RESPONSE sends ERROR 2003 (RESPONSE_ABANDONED) keyed to the request; a requester whose own REQUEST is abandoned fails it locally; documented the node-level ERROR codes 2002/2003.|
 |1 (rev)|2026-12-08|Abandoned transfers and Stalled response streams: a receiver that drops a stream sends STOP_SENDING (FUDP2). A responder told to stop its RESPONSE stops without an ERROR; a requester told to stop its REQUEST fails it at once.|
 |1 (rev)|2026-12-09|Request Timeout: added Given-up requests — a requester that gives a request up stops retransmitting it in the transport, drops its partial response, and stops responses nobody waits for at their header (STOP_SENDING CANCELLED, FUDP2). Found when given-up requests queued during a network outage were all answered once it returned.|
+|1 (rev)|2026-12-23|[Message ID](#message-id): answers MUST be matched by peer as well as by ID, and requests identified by both. Any connected peer could forge the response to a request sent to another. Corrected to match all implementations: Error Code is 4 bytes, PONG also carries the responder's time and optional info, one message per stream.|
 
 ## Related Protocols
 
@@ -316,4 +317,4 @@ The reference implementation is located in the FC-JDK repository under the `fudp
 - `fudp.message.MessageCodec` -- Encodes and decodes FUDP6 message envelopes.
 - `fudp.handler.MessageHandler` -- Dispatches REQUEST, RESPONSE, ERROR, PING, and PONG messages.
 - `fudp.node.FudpNode` -- Reassembles message bytes from streams and handles NOTIFY, NOTIFY_ACK, and PING/PONG convenience behavior; abandons stalled response streams and fails their pending requests (`sweepStalledStreams`, `dropStream`).
-- `fudp.node.MessageFrameAssembler` -- Extracts complete FUDP6 envelopes from chunked stream data using an in-place growable buffer (amortized O(chunk) append) with the message length parsed once from the envelope header per message; configurable buffer cap (`max(64 MB, configured max file size + 1 MB)` in the FAPI disk-transfer profile) rather than a fixed constant.
+- `fudp.node.MessageFrameAssembler` -- Extracts complete FUDP6 envelopes from chunked stream data using an in-place growable buffer (amortized O(chunk) append) with the message length parsed once from the envelope header per message; an in-memory cap beyond which the message goes to disk, and a separate configurable maximum message size (see Security Considerations).

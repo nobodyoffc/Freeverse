@@ -47,8 +47,14 @@ public class Protocol {
     /** FUDP over TCP (FUDP8), beside the UDP channel: see {@link TcpBridge}. */
     private final TcpBridge tcp;
     /** Packets that came over TCP, for the one receive thread to handle in turn. */
-    private final java.util.concurrent.ConcurrentLinkedQueue<Object[]> tcpInbox =
-            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    // Bounded: when it is full the TCP reader threads wait, the sockets fill up and
+    // TCP itself slows the peer down. Unbounded, one fast peer could take all the heap.
+    private static final int TCP_INBOX_PACKETS = 1024;
+    private final java.util.concurrent.BlockingQueue<Object[]> tcpInbox =
+            new java.util.concurrent.ArrayBlockingQueue<>(TCP_INBOX_PACKETS, true);
+    // Packets handled from one transport before the other gets its turn.
+    private static final int RECEIVE_BATCH = 64;
+    private volatile boolean stopped = false;
     private final ScheduledExecutorService scheduler;
     private ScheduledFuture<?> ackTask;
     private ScheduledFuture<?> retransmitTask;
@@ -92,6 +98,7 @@ public class Protocol {
     // Public key response rate limit (per remote socket address)
     private static final long PUBKEY_WINDOW_MS = 2000;
     private static final int PUBKEY_MAX_PER_WINDOW = 3;
+    private static final int PUBKEY_MAX_BUCKETS = 10_000;
     private final ConcurrentHashMap<String, PublicKeyResponseBucket> publicKeyResponseBuckets = new ConcurrentHashMap<>();
 
     /** Idle threshold for session-epoch eviction: connections idle longer than this
@@ -131,7 +138,15 @@ public class Protocol {
         this.channel.bind(new InetSocketAddress(port));
         this.channel.configureBlocking(false);
         this.tcp = new TcpBridge((data, from) -> {
-            tcpInbox.add(new Object[]{data, from});
+            Object[] item = {data, from};
+            try {
+                while (!tcpInbox.offer(item, 200, TimeUnit.MILLISECONDS)) {
+                    if (stopped) return;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
             Selector sel = receiveSelector;
             if (sel != null) sel.wakeup();
         }, msg -> log.info("[Protocol] {}", msg));
@@ -258,8 +273,10 @@ public class Protocol {
         
         // Search for matching IP:port in all pending requests
         for (String key : pendingPublicKeyRequests.keySet()) {
-            // Key format is typically "hostname/ip:port" or "/ip:port"
-            if (key.contains(ip) && key.endsWith(":" + port)) {
+            // Key format is "hostname/ip:port" or "/ip:port", "[ip]:port" for IPv6.
+            // Compare the whole address: 10.0.0.1 is also a part of 10.0.0.12.
+            String address = key.substring(key.lastIndexOf('/') + 1);
+            if (address.equals(ip + ":" + port) || address.equals("[" + ip + "]:" + port)) {
                 return key;
             }
         }
@@ -319,6 +336,14 @@ public class Protocol {
      * DDoS defense cleanup task.
      */
     private void ddosCleanupTask() {
+        try {
+            cleanUpDdosState();
+        } catch (RuntimeException e) {
+            log.warn("[Protocol] DDoS state cleanup failed", e);
+        }
+    }
+
+    private void cleanUpDdosState() {
         if (ipVerifier != null) {
             ipVerifier.cleanup();
         }
@@ -335,6 +360,7 @@ public class Protocol {
      */
     public void stop() {
         running = false;
+        stopped = true;
         if (ackTask != null) {
             ackTask.cancel(true);
         }
@@ -511,11 +537,14 @@ public class Protocol {
      * @return true when window space is available; false if the window stayed
      *         closed for the whole budget (no ACK progress — link is dead).
      */
-    private static boolean awaitCongestionWindow(PeerConnection conn, int bytes, long stallBudgetMs) {
+    private static boolean awaitCongestionWindow(PeerConnection conn, int bytes, long stallBudgetMs) throws IOException {
         var cc = conn.getCongestionControl();
         if (cc.canSend(bytes)) return true;
         long deadline = System.currentTimeMillis() + stallBudgetMs;
         while (System.currentTimeMillis() < deadline) {
+            if (conn.getState() == ConnectionState.CLOSED) {
+                throw new IOException("Connection closed"); // no ACK will ever open the window
+            }
             java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L); // ~1ms
             if (cc.canSend(bytes)) return true;
         }
@@ -662,8 +691,8 @@ public class Protocol {
         while (remaining > 0) {
             int toRead = (int) Math.min(maxChunkSize, remaining);
             int bytesRead = readFully(input, buffer, toRead);
-            if (bytesRead <= 0) {
-                break;
+            if (bytesRead < toRead) {
+                throw inputEnded(conn, stream, totalLength, remaining - bytesRead);
             }
             remaining -= bytesRead;
             boolean isLast = (remaining <= 0);
@@ -739,8 +768,8 @@ public class Protocol {
         while (remaining > 0) {
             int toRead = (int) Math.min(maxChunkSize, remaining);
             int bytesRead = readFully(input, buffer, toRead);
-            if (bytesRead <= 0) {
-                break;
+            if (bytesRead < toRead) {
+                throw inputEnded(conn, stream, totalLength, remaining - bytesRead);
             }
             remaining -= bytesRead;
 
@@ -780,6 +809,16 @@ public class Protocol {
                                 rtt.getSmoothedRtt(), rtt.getMinRtt(), String.format("%.3f", cc.getRecentLossRate()), cc.getRandomLosses(), cc.getCongestionCuts());
             }
         }
+    }
+
+    /**
+     * The input held fewer bytes than announced, so the message can never be
+     * completed: give the stream up instead of leaving the peer to wait for the rest.
+     */
+    private static java.io.EOFException inputEnded(PeerConnection conn, Stream stream, long total, long missing) {
+        conn.markSendAbandoned(stream.getStreamId());
+        conn.abandonPacketsForStream(stream.getStreamId());
+        return new java.io.EOFException("Input ended " + missing + " bytes short of the announced " + total);
     }
 
     /**
@@ -1065,9 +1104,9 @@ public class Protocol {
             packet.addFrame(frame);
         }
 
-        // E1: Skip timestamp for ACK-only packets (saves 8 bytes). DATAGRAM
-        // packets carry application data, so they keep it (replay protection).
-        boolean includeTimestamp = packet.isAckEliciting() || packet.hasDatagram() || packet.hasStopSending();
+        // Every packet is stamped, bare ACKs included: without a timestamp the
+        // receiver cannot tell an old captured packet from a new one.
+        boolean includeTimestamp = true;
         // E2: Skip epoch once peer has confirmed receipt (saves 8 bytes)
         boolean includeEpoch = !conn.isEpochConfirmed();
 
@@ -1214,21 +1253,26 @@ public class Protocol {
 
         while (running) {
             try {
+                boolean idle = true;
                 Object[] fromTcp;
-                while ((fromTcp = tcpInbox.poll()) != null) {
+                for (int i = 0; i < RECEIVE_BATCH && (fromTcp = tcpInbox.poll()) != null; i++) {
+                    idle = false;
                     receivedPacketCount.incrementAndGet();
                     handleIncomingPacket((byte[]) fromTcp[0], (SocketAddress) fromTcp[1]);
                 }
-                buffer.clear();
-                SocketAddress sender = channel.receive(buffer);
-
-                if (sender != null) {
+                for (int i = 0; i < RECEIVE_BATCH; i++) {
+                    buffer.clear();
+                    SocketAddress sender = channel.receive(buffer);
+                    if (sender == null) break;
+                    idle = false;
                     buffer.flip();
                     byte[] data = new byte[buffer.remaining()];
                     buffer.get(data);
                     receivedPacketCount.incrementAndGet();
                     handleIncomingPacket(data, sender);
-                } else if (selector != null) {
+                }
+                if (!idle) continue;
+                if (selector != null) {
                     // Timeout is only a backstop for noticing !running.
                     selector.select(100);
                     selector.selectedKeys().clear();
@@ -1299,7 +1343,11 @@ public class Protocol {
             // Independent of DDoS defense being enabled — protects against
             // an attacker flooding fresh per-packet pubkeys to force ECDH
             // misses, even on nodes that opt out of IpVerifier.
-            if (decryptRateLimiter.shouldDrop(from)) {
+            // Only packets from keys we share no secret with yet: those cost an ECDH.
+            // A peer we already know is never dropped for junk that someone else
+            // sends from its address (spoofed, or behind the same NAT).
+            boolean knownSender = packetCrypto.isKnownSender(packet);
+            if (!knownSender && decryptRateLimiter.shouldDrop(from)) {
                 long n = decryptDropCount.incrementAndGet();
                 if (n <= 5 || n % 1000 == 0) {
                     log.warn("[Protocol] Dropping packet from {} due to recent decrypt-failure flood (drops={})",
@@ -1323,7 +1371,7 @@ public class Protocol {
                             packet.getPacketNumber(), e.getSenderId(), from,
                             e.getCause() != null ? e.getCause().getMessage() : e.getMessage(), n);
                 }
-                decryptRateLimiter.recordSuccess(from);
+                if (!knownSender) decryptRateLimiter.recordSuccess(from);
                 return;
             } catch (Exception e) {
                 long dfCount = decryptFailCount.incrementAndGet();
@@ -1332,7 +1380,7 @@ public class Protocol {
                             dfCount, packet.getPacketNumber(), from);
                 }
                 // Track failure for per-source rate limiting (N1).
-                decryptRateLimiter.recordFailure(from);
+                if (!knownSender) decryptRateLimiter.recordFailure(from);
                 // Do NOT reply with PUBLIC_KEY on decrypt failure (N2). It
                 // turns this socket into a reflection amplifier for spoofed
                 // source IPs. Peers that need our pubkey must send an
@@ -1343,21 +1391,53 @@ public class Protocol {
             // Successful decrypt: clear any failure history for this source
             // so a transient burst of bad packets doesn't penalise a
             // legitimate peer once they recover.
-            decryptRateLimiter.recordSuccess(from);
+            if (!knownSender) decryptRateLimiter.recordSuccess(from);
 
-            // Skip creating a new connection for close-only packets.
-            // When a client sends CONNECTION_CLOSE and the server has already removed
-            // the old connection, getOrCreate would create a brand-new connection just
-            // to immediately tear it down — causing rapid create/remove churn.
+            // Replay check FIRST, before the packet changes anything. It is authentic,
+            // but anyone who captured it can send it again, from any address, at any
+            // time. Acting on it before this check let one captured packet close the
+            // connection, move it to another address, or reset it and run old requests
+            // again.
+            long remoteConnId = packet.getConnectionId();
+            boolean stamped = packet.getHeader().hasTimestamp();
+            if (!stamped && !packet.isAckOnly()) {
+                // Every sender stamps anything but a bare ACK.
+                invalidTimestampCount.incrementAndGet();
+                return;
+            }
+            ReplayProtection.Verdict verdict = replayProtection.check(senderId, remoteConnId,
+                    packet.getPacketNumber(), stamped ? packet.getTimestamp() : null, packet.getSessionEpoch());
+            ReplayProtection.CheckResult result = verdict.result();
+
+            if (result == ReplayProtection.CheckResult.INVALID_TIMESTAMP) {
+                // Drop the packet; do NOT close the connection. The packet is real, so
+                // closing here handed anyone who captured one a connection reset to
+                // replay at will: it fails this check by arithmetic alone once the
+                // tolerance has elapsed.
+                long n = invalidTimestampCount.incrementAndGet();
+                if (n <= 5 || n % 1000 == 0) {
+                    log.warn("[Protocol] Dropping packet with out-of-tolerance timestamp from {} (count={})",
+                            senderId, n);
+                }
+                return;
+            }
+            if (result == ReplayProtection.CheckResult.DUPLICATE) {
+                // Drop it silently, with no ACK (FUDP4V1). sendPacket() allocates a
+                // fresh packet number on every send, retransmissions included, so a
+                // repeated number is never a retry: it is a duplicated datagram or a
+                // replay. ACKing one also refreshed that number's receive time in
+                // AckManager, which stalled its retention pruning for as long as the
+                // replay went on.
+                replayDuplicateCount.incrementAndGet();
+                return;
+            }
+
+            // A close needs no connection of its own: creating one just to tear it
+            // down caused rapid create/remove churn when we had closed already.
             if (isCloseOnlyPacket(packet)) {
-                PeerConnection existingConn = connectionManager.getByAddress(from);
-                if (existingConn != null && existingConn.getPeerId().equals(senderId)) {
-                    // Process close on the existing connection
-                    existingConn.setState(ConnectionState.CLOSED);
-                    connectionManager.removeConnection(existingConn.getConnectionId());
-                    replayProtection.removeConnection(existingConn.getConnectionId());
-                    log.debug("Processed CONNECTION_CLOSE on existing connection {} for peer {} from {}",
-                            existingConn.getConnectionId(), senderId, from);
+                PeerConnection closing = findConnection(senderId, remoteConnId, from);
+                if (closing != null) {
+                    closedByPeer(closing);
                 } else {
                     log.debug("Ignoring CONNECTION_CLOSE from {} for peer {} — no active connection to close",
                             from, senderId);
@@ -1365,43 +1445,16 @@ public class Protocol {
                 return;
             }
 
-            // Resolve the connection. PRIMARY key: the remote connectionId the
-            // peer stamps in every packet header — it identifies the peer's
-            // connection state (packet-number space, streams, tombstones) and
-            // survives source-address changes. Address is only the current path.
-            long remoteConnId = packet.getConnectionId();
-            PeerConnection conn = connectionManager.getByRemoteConnId(remoteConnId);
-            if (conn != null && conn.getPeerId().equals(senderId)) {
-                if (!from.equals(conn.getPeerAddress())) {
-                    // NAT rebind / path change for an existing connection.
-                    // Without migration this would create a phantom "new"
-                    // connection: its fresh packet numbers would look like
-                    // replays to the old one, ACKs and responses would go to
-                    // a dead address, and a restarted stream allocator would
-                    // collide with retired stream IDs — every request after
-                    // the rebind timing out (field failure 2026-07-14).
-                    log.info("[Protocol] Peer {} connection {} migrated address {} -> {}",
-                            senderId, conn.getConnectionId(), conn.getPeerAddress(), from);
-                    connectionManager.migrateAddress(conn, from);
-                }
+            PeerConnection conn;
+            if (result == ReplayProtection.CheckResult.UNVERIFIED) {
+                // A bare ACK of unknown age, the first we see of this connection ID
+                // (senders before 2026-12-23 do not stamp ACKs). Take it as an ACK on
+                // the connection we have at that address; learn nothing from it.
+                conn = findConnection(senderId, remoteConnId, from);
+                if (conn == null || !from.equals(conn.getPeerAddress())) return;
             } else {
-                conn = connectionManager.getOrCreate(senderId, from);
-                long knownRemoteId = conn.getRemoteConnectionId();
-                if (knownRemoteId == 0) {
-                    connectionManager.bindRemoteConnId(remoteConnId, conn);
-                } else if (knownRemoteId != remoteConnId) {
-                    // Same peer+address but a NEW remote connectionId: the peer
-                    // rebuilt its connection object (fresh packet numbers and
-                    // streams) without restarting its process. Reset our
-                    // receive state so the fresh state isn't judged as
-                    // replays/duplicates against the old one.
-                    log.info("[Protocol] Peer {} rebuilt its connection (remote connId {} -> {}), resetting state on {}",
-                            senderId, knownRemoteId, remoteConnId, conn.getConnectionId());
-                    connectionManager.unbindRemoteConnId(knownRemoteId, conn);
-                    conn.resetForPeerRestart();
-                    replayProtection.removeConnection(conn.getConnectionId());
-                    connectionManager.bindRemoteConnId(remoteConnId, conn);
-                }
+                conn = resolveConnection(senderId, remoteConnId, from, packet, verdict.newest());
+                if (conn == null) return;
             }
             // Keep the two endpoints' stream allocators in disjoint ID spaces
             // (lower FID even, higher FID odd) so they can never collide.
@@ -1412,8 +1465,8 @@ public class Protocol {
             }
 
             // E2: If epoch was not included in packet, use the connection's known epoch
-            long incomingEpoch = packet.getSessionEpoch();
-            if (incomingEpoch == 0 && !packet.getHeader().hasEpoch()) {
+            long incomingEpoch = result == ReplayProtection.CheckResult.UNVERIFIED ? 0 : packet.getSessionEpoch();
+            if (incomingEpoch == 0) {
                 incomingEpoch = conn.getSessionEpoch();
             }
             // Store session epoch on the connection (first packet sets it).
@@ -1437,45 +1490,17 @@ public class Protocol {
                                             "(idle={}ms, epoch={}, new epoch={} from {})",
                                     other.getConnectionId(), senderId, idle, otherEpoch, incomingEpoch, from);
                             other.setState(ConnectionState.CLOSED);
-                            replayProtection.removeConnection(other.getConnectionId());
                             connectionManager.removeConnection(other.getConnectionId());
                         }
                     }
                 }
             }
 
-            // Replay protection with session epoch for peer restart detection
-            // Keyed by connectionId (not peerId) to support multiple connections per FID
-            ReplayProtection.CheckResult result = replayProtection.checkAndRecord(
-                    conn.getConnectionId(), packet.getPacketNumber(), packet.getTimestamp(), incomingEpoch);
-
-            if (result == ReplayProtection.CheckResult.INVALID_TIMESTAMP) {
-                // Drop the packet; do NOT close the connection.
-                //
-                // Closing here handed anyone who could capture one
-                // genuine packet a connection reset they could replay at
-                // will: the packet is real, so it decrypts and resolves
-                // to the connection, and once the timestamp tolerance
-                // has elapsed it fails this check by arithmetic alone.
-                // Repeat to keep the peer permanently disconnected.
-                //
-                // FUDP4V1 allows the quieter reading ("other
-                // implementations MAY drop silently"), and a packet we
-                // have already decided not to act on is not grounds for
-                // ending a working session.
-                long n = invalidTimestampCount.incrementAndGet();
-                if (n <= 5 || n % 1000 == 0) {
-                    log.warn("[Protocol] Dropping packet with out-of-tolerance timestamp from {} (count={})",
-                            senderId, n);
-                }
-                return;
-            }
-
             // Handle peer restart
             if (result == ReplayProtection.CheckResult.PEER_RESTART) {
                 if (conn.tryMarkPeerRestartHandled()) {
                     log.info("[Protocol] Peer restart detected for {}", senderId);
-                    conn.resetForPeerRestart();
+                    resetConnection(conn);
                     // The restarted peer may run different software; datagram
                     // capability must be re-established by the application.
                     conn.setDatagramsEnabled(false);
@@ -1491,37 +1516,11 @@ public class Protocol {
             // stream allocator back to 0, and the next reply reused a stream ID
             // the peer had already retired, so the peer dropped it and the
             // request timed out.
-            if (result != ReplayProtection.CheckResult.DUPLICATE
-                    && packet.getHeader().hasEpoch() && incomingEpoch != 0) {
+            if (packet.getHeader().hasEpoch() && incomingEpoch != 0) {
                 conn.setSessionEpoch(incomingEpoch);
             }
 
             boolean ackEliciting = packet.isAckEliciting();
-            if (result == ReplayProtection.CheckResult.DUPLICATE) {
-                replayDuplicateCount.incrementAndGet();
-                // Drop it silently. FUDP4V1: "SHOULD NOT send any
-                // response to duplicate packets."
-                //
-                // This used to re-ACK, on the reasoning that a duplicate
-                // is the peer retransmitting something whose ACK went
-                // missing. It is not: sendPacket() allocates a fresh
-                // packet number on every send, retransmissions included
-                // (as QUIC does), so a repeated number is never a retry
-                // — it is a duplicated datagram or a replay.
-                //
-                // Answering one also fed an attacker-chosen packet
-                // number into AckManager.onPacketReceived, which
-                // refreshes that number's receive time. The retention
-                // prune in generateAckFrame() walks entries in key order
-                // and breaks at the first one newer than the cutoff, so
-                // refreshing an OLD number stops the prune there
-                // permanently — taking the MAX_RETAINED check with it,
-                // since that test lives inside the same loop. Replaying
-                // the lowest retained packet number then grew
-                // receivedPackets for as long as the replay continued.
-                return;
-            }
-
             conn.onPacketReceived(data.length);
 
             if (ackEliciting) {
@@ -1553,6 +1552,104 @@ public class Protocol {
                 // Goes through the logger (not System.err) so it lands in the log
                 // file — an exception here silently kills processing of the packet.
                 log.error("[Protocol] Error handling packet from {}: {}", from, e.getMessage(), e);
+            }
+        }
+    }
+
+    /**
+     * The connection a verified packet belongs to, changing nothing: the one bound
+     * to the connection ID the peer stamps, else the one at that address whose
+     * remote ID we have not learned yet. Null if there is none.
+     */
+    private PeerConnection findConnection(String senderId, long remoteConnId, SocketAddress from) {
+        PeerConnection conn = connectionManager.getByRemoteConnId(senderId, remoteConnId);
+        if (conn != null) return conn;
+        conn = connectionManager.getByAddress(from);
+        return conn != null && conn.getPeerId().equals(senderId) && conn.getRemoteConnectionId() == 0
+                ? conn : null;
+    }
+
+    /**
+     * Resolve, migrate, rebuild or create the connection for a packet that passed
+     * the replay check. PRIMARY key: the remote connectionId the peer stamps in
+     * every packet header — it identifies the peer's connection state (packet-number
+     * space, streams, tombstones) and survives source-address changes. Address is
+     * only the current path.
+     *
+     * @param newest the packet has the highest number seen on its connection
+     * @return null if the packet must be dropped
+     */
+    private PeerConnection resolveConnection(String senderId, long remoteConnId, SocketAddress from,
+                                             Packet packet, boolean newest) {
+        boolean stamped = packet.getHeader().hasTimestamp();
+        PeerConnection conn = connectionManager.getByRemoteConnId(senderId, remoteConnId);
+        if (conn != null) {
+            // NAT rebind / path change for an existing connection. Without migration
+            // this would create a phantom "new" connection: its fresh packet numbers
+            // would look like replays to the old one, ACKs and responses would go to a
+            // dead address, and a restarted stream allocator would collide with retired
+            // stream IDs (field failure 2026-07-14). Only the newest packet says where
+            // the peer is: a delayed one from the old path must not move it back.
+            if (newest && !from.equals(conn.getPeerAddress())) {
+                log.info("[Protocol] Peer {} connection {} migrated address {} -> {}",
+                        senderId, conn.getConnectionId(), conn.getPeerAddress(), from);
+                connectionManager.migrateAddress(conn, from);
+            }
+        } else {
+            // An ACK acknowledges packets of a connection we no longer have.
+            if (!stamped) return null;
+            PeerConnection atAddress = connectionManager.getByAddress(from);
+            if (atAddress != null && atAddress.getPeerId().equals(senderId)
+                    && (atAddress.getState() == ConnectionState.CLOSING
+                    || atAddress.getState() == ConnectionState.CLOSED)) {
+                // We told the peer this one is over; it has started a new one.
+                connectionManager.removeConnection(atAddress.getConnectionId());
+            }
+            conn = connectionManager.getOrCreate(senderId, from);
+            long knownRemoteId = conn.getRemoteConnectionId();
+            if (knownRemoteId == 0) {
+                connectionManager.bindRemoteConnId(remoteConnId, conn);
+            } else {
+                // Same peer+address but a NEW remote connectionId: the peer rebuilt its
+                // connection object (fresh packet numbers and streams). Reset our
+                // receive state so the fresh state isn't judged as duplicates against
+                // the old one. A packet sent before what we already have from the
+                // current connection is a delayed one from the previous: resetting for
+                // it would wipe the live connection.
+                if (packet.getTimestamp() < conn.getLastPeerTimestamp()) return null;
+                log.info("[Protocol] Peer {} rebuilt its connection (remote connId {} -> {}), resetting state on {}",
+                        senderId, knownRemoteId, remoteConnId, conn.getConnectionId());
+                connectionManager.unbindRemoteConnId(knownRemoteId, conn);
+                resetConnection(conn);
+                connectionManager.bindRemoteConnId(remoteConnId, conn);
+            }
+        }
+        if (stamped) conn.onPeerTimestamp(packet.getTimestamp());
+        return conn;
+    }
+
+    /** The peer started over on this connection: forget its streams, ours and the listeners'. */
+    private void resetConnection(PeerConnection conn) {
+        conn.resetForPeerRestart();
+        for (PacketListener listener : packetListeners) {
+            try {
+                listener.onConnectionReset(conn);
+            } catch (RuntimeException e) {
+                log.warn("[Protocol] onConnectionReset failed for connection {}", conn.getConnectionId(), e);
+            }
+        }
+    }
+
+    /** The peer closed the connection: remove it and tell the listeners. */
+    private void closedByPeer(PeerConnection conn) {
+        conn.setState(ConnectionState.CLOSED);
+        connectionManager.removeConnection(conn.getConnectionId());
+        log.debug("Peer {} closed connection {}", conn.getPeerId(), conn.getConnectionId());
+        for (PacketListener listener : packetListeners) {
+            try {
+                listener.onConnectionClosed(conn);
+            } catch (RuntimeException e) {
+                log.warn("[Protocol] onConnectionClosed failed for connection {}", conn.getConnectionId(), e);
             }
         }
     }
@@ -1594,7 +1691,9 @@ public class Protocol {
         switch (controlType) {
             case CONTROL_HELLO -> sendPublicKeyResponse(from);
             case CONTROL_PUBLIC_KEY -> {
-                if (payload.length < 2) {
+                // A compressed secp256k1 key, nothing else. Anything malformed must not
+                // use up the pending request the real answer is coming for.
+                if (payload.length != 34 || (payload[1] != 0x02 && payload[1] != 0x03)) {
                     return;
                 }
                 byte[] pubkey = Arrays.copyOfRange(payload, 1, payload.length);
@@ -1653,7 +1752,7 @@ public class Protocol {
             ByteBuffer buffer = ByteBuffer.wrap(data);
             sendRaw(buffer, to);
         } catch (Exception e) {
-            e.printStackTrace();
+            log.warn("[Protocol] Failed to send PUBLIC_KEY to {}: {}", to, e.getMessage());
         }
     }
 
@@ -1663,6 +1762,11 @@ public class Protocol {
     private boolean allowPublicKeyResponse(SocketAddress to) {
         String key = to.toString();
         long now = System.currentTimeMillis();
+        if (publicKeyResponseBuckets.size() >= PUBKEY_MAX_BUCKETS) {
+            // A flood of spoofed sources: don't wait for the periodic cleanup.
+            publicKeyResponseBuckets.values().removeIf(b -> now - b.windowStart > PUBKEY_WINDOW_MS);
+            if (publicKeyResponseBuckets.size() >= PUBKEY_MAX_BUCKETS) publicKeyResponseBuckets.clear();
+        }
         PublicKeyResponseBucket bucket = publicKeyResponseBuckets.computeIfAbsent(
                 key, k -> new PublicKeyResponseBucket(now, 0));
 
@@ -1747,9 +1851,7 @@ public class Protocol {
                 ConnectionCloseFrame closeFrame = (ConnectionCloseFrame) frame;
                 log.info("Received CONNECTION_CLOSE from peer {} on connection {} (error={}, reason={})",
                         conn.getPeerId(), conn.getConnectionId(), closeFrame.getErrorCode(), closeFrame.getReasonPhrase());
-                conn.setState(ConnectionState.CLOSED);
-                connectionManager.removeConnection(conn.getConnectionId());
-                replayProtection.removeConnection(conn.getConnectionId());
+                closedByPeer(conn);
             }
 
             case MAX_DATA -> {
@@ -1892,7 +1994,7 @@ public class Protocol {
             if (conn.getAckManager().hasPendingAcks()) {
                 try {
                     sendAck(conn);
-                } catch (IOException e) {
+                } catch (IOException | RuntimeException e) {
                     log.warn("[Protocol] Failed to send ACK on connection {}: {}",
                             conn.getConnectionId(), e.getMessage());
                 }
@@ -1913,138 +2015,148 @@ public class Protocol {
      */
     private void retransmitTask() {
         for (PeerConnection conn : connectionManager.getAllConnections()) {
-            PeerConnection.LossDetection detection = conn.detectLostPackets();
-            List<SentPacket> lost = detection.packets();
-            if (lost.isEmpty()) continue;
+            try {
+                retransmitLost(conn);
+            } catch (RuntimeException e) {
+                // Thrown out of a scheduled task, it would end the task for good, and
+                // with it loss recovery for every connection of the node.
+                log.error("[Protocol] Retransmission failed on connection {}", conn.getConnectionId(), e);
+            }
+        }
+    }
 
-            // Rate-limit retransmission to avoid overwhelming the receiver.
-            // Also budget retransmitted BYTES to the pacer rate for this cycle:
-            // 50 back-to-back retransmits (~70KB) is exactly the kind of
-            // line-rate burst that shallow bottleneck buffers clip, turning one
-            // loss into a self-sustaining loss storm.
-            int maxRetransmitPerCycle = 50;
-            // A stream rate cap (set during a call) is honoured exactly; the 8KB
-            // floor would otherwise let retransmits alone exceed a low cap.
-            long byteBudget = conn.getStreamRateCapBps() > 0
-                    ? Math.max(1, conn.pacingBudgetBytes(50))
-                    : Math.max(8 * 1024, conn.pacingBudgetBytes(50));
-            long retransmittedBytes = 0;
-            int retransmitted = 0;
-            int abandoned = 0;
-            StreamFrame abandonedSample = null;
-            List<Long> newlyAbandonedStreams = new ArrayList<>();
+    private void retransmitLost(PeerConnection conn) {
+        PeerConnection.LossDetection detection = conn.detectLostPackets();
+        List<SentPacket> lost = detection.packets();
+        if (lost.isEmpty()) return;
 
-            for (SentPacket packet : lost) {
-                if (packet.getRetransmitCount() >= maxRetransmitsBeforeAbandon) {
-                    // Abandon the undeliverable packet but keep the connection alive.
-                    // Its stream can now never complete at the peer: mark the stream
-                    // BEFORE removing the packet, so nobody sees it with no packets
-                    // in flight and not yet marked (see FudpNode outgoing cleanup).
+        // Rate-limit retransmission to avoid overwhelming the receiver.
+        // Also budget retransmitted BYTES to the pacer rate for this cycle:
+        // 50 back-to-back retransmits (~70KB) is exactly the kind of
+        // line-rate burst that shallow bottleneck buffers clip, turning one
+        // loss into a self-sustaining loss storm.
+        int maxRetransmitPerCycle = 50;
+        // A stream rate cap (set during a call) is honoured exactly; the 8KB
+        // floor would otherwise let retransmits alone exceed a low cap.
+        long byteBudget = conn.getStreamRateCapBps() > 0
+                ? Math.max(1, conn.pacingBudgetBytes(50))
+                : Math.max(8 * 1024, conn.pacingBudgetBytes(50));
+        long retransmittedBytes = 0;
+        int retransmitted = 0;
+        int abandoned = 0;
+        StreamFrame abandonedSample = null;
+        List<Long> newlyAbandonedStreams = new ArrayList<>();
+
+        for (SentPacket packet : lost) {
+            if (packet.getRetransmitCount() >= maxRetransmitsBeforeAbandon) {
+                // Abandon the undeliverable packet but keep the connection alive.
+                // Its stream can now never complete at the peer: mark the stream
+                // BEFORE removing the packet, so nobody sees it with no packets
+                // in flight and not yet marked (see FudpNode outgoing cleanup).
+                for (Frame f : packet.frames) {
+                    if (f instanceof StreamFrame s && conn.markSendAbandoned(s.getStreamId())) {
+                        newlyAbandonedStreams.add(s.getStreamId());
+                    }
+                }
+                conn.removeSentPacket(packet.packetNumber);
+                abandoned++;
+                if (abandonedSample == null) {
                     for (Frame f : packet.frames) {
-                        if (f instanceof StreamFrame s && conn.markSendAbandoned(s.getStreamId())) {
-                            newlyAbandonedStreams.add(s.getStreamId());
+                        if (f instanceof StreamFrame s) {
+                            abandonedSample = s;
+                            break;
                         }
                     }
-                    conn.removeSentPacket(packet.packetNumber);
-                    abandoned++;
-                    if (abandonedSample == null) {
-                        for (Frame f : packet.frames) {
-                            if (f instanceof StreamFrame s) {
-                                abandonedSample = s;
-                                break;
-                            }
-                        }
-                    }
+                }
+                continue;
+            }
+
+            // A packet of a stream already given up on (earlier in this pass, or
+            // sent just before its send loop saw the mark) is dropped, not resent.
+            if (carriesAbandonedStream(conn, packet)) {
+                conn.removeSentPacket(packet.packetNumber);
+                continue;
+            }
+
+            // Rate limit: leave remaining packets for the next cycle
+            if (retransmitted >= maxRetransmitPerCycle || retransmittedBytes >= byteBudget) {
+                break;
+            }
+
+            // Retransmit frames
+            List<Frame> framesToRetransmit = new ArrayList<>();
+            for (Frame frame : packet.frames) {
+                if (frame.shouldRetransmit()) {
+                    framesToRetransmit.add(frame);
+                }
+            }
+
+            if (!framesToRetransmit.isEmpty()) {
+                // Remove old entry to free bytesInFlight (prevents deadlock where
+                // unACK'd packets inflate bytesInFlight permanently).
+                SentPacket removed = conn.removeSentPacket(packet.packetNumber);
+                if (removed == null) {
+                    // Already ACK'd — no need to retransmit
                     continue;
                 }
 
-                // A packet of a stream already given up on (earlier in this pass, or
-                // sent just before its send loop saw the mark) is dropped, not resent.
-                if (carriesAbandonedStream(conn, packet)) {
-                    conn.removeSentPacket(packet.packetNumber);
-                    continue;
-                }
-
-                // Rate limit: leave remaining packets for the next cycle
-                if (retransmitted >= maxRetransmitPerCycle || retransmittedBytes >= byteBudget) {
-                    break;
-                }
-
-                // Retransmit frames
-                List<Frame> framesToRetransmit = new ArrayList<>();
-                for (Frame frame : packet.frames) {
-                    if (frame.shouldRetransmit()) {
-                        framesToRetransmit.add(frame);
-                    }
-                }
-
-                if (!framesToRetransmit.isEmpty()) {
-                    // Remove old entry to free bytesInFlight (prevents deadlock where
-                    // unACK'd packets inflate bytesInFlight permanently).
-                    SentPacket removed = conn.removeSentPacket(packet.packetNumber);
-                    if (removed == null) {
-                        // Already ACK'd — no need to retransmit
-                        continue;
-                    }
-
-                    // Retransmits ALWAYS proceed regardless of congestion window.
-                    // Per QUIC RFC 9002: retransmissions are loss recovery, not new data,
-                    // and must not be blocked by congestion control. The rate limiter
-                    // (maxRetransmitPerCycle) already prevents flooding.
-                    int inheritedRetransmitCount = removed.getRetransmitCount() + 1;
-                    try {
-                        sendPacket(conn, framesToRetransmit, inheritedRetransmitCount);
-                        conn.recordRetransmit();
-                        retransmitted++;
-                        retransmittedBytes += removed.size;
-                    } catch (IOException e) {
-                        log.warn("[Protocol] Failed to retransmit packet {} on connection {}: {}",
-                                packet.packetNumber, conn.getConnectionId(), e.getMessage());
-                    }
+                // Retransmits ALWAYS proceed regardless of congestion window.
+                // Per QUIC RFC 9002: retransmissions are loss recovery, not new data,
+                // and must not be blocked by congestion control. The rate limiter
+                // (maxRetransmitPerCycle) already prevents flooding.
+                int inheritedRetransmitCount = removed.getRetransmitCount() + 1;
+                try {
+                    sendPacket(conn, framesToRetransmit, inheritedRetransmitCount);
+                    conn.recordRetransmit();
+                    retransmitted++;
+                    retransmittedBytes += removed.size;
+                } catch (IOException e) {
+                    log.warn("[Protocol] Failed to retransmit packet {} on connection {}: {}",
+                            packet.packetNumber, conn.getConnectionId(), e.getMessage());
                 }
             }
+        }
 
-            if (abandoned > 0) {
-                // An abandoned STREAM frame leaves the receiver with a permanent gap:
-                // its stream can never complete and the peer's request/response on it
-                // is silently lost. Loud so a stalled transfer is diagnosable.
-                if (abandonedSample != null) {
-                    log.warn("[Protocol] Abandoned {} packet(s) after {} failed retransmits (conn={}, peer={}; "
-                            + "e.g. stream {} offset {} len {} fin={}) — receiver has a permanent gap, "
-                            + "that stream's transfer cannot complete",
-                            abandoned, maxRetransmitsBeforeAbandon, conn.getConnectionId(), conn.getPeerId(),
-                            abandonedSample.getStreamId(), abandonedSample.getOffset(),
-                            abandonedSample.getData().length, abandonedSample.isFin());
-                } else {
-                    log.warn("[Protocol] Abandoned {} non-stream packet(s) after {} failed retransmits (conn={}, peer={})",
-                            abandoned, maxRetransmitsBeforeAbandon, conn.getConnectionId(), conn.getPeerId());
+        if (abandoned > 0) {
+            // An abandoned STREAM frame leaves the receiver with a permanent gap:
+            // its stream can never complete and the peer's request/response on it
+            // is silently lost. Loud so a stalled transfer is diagnosable.
+            if (abandonedSample != null) {
+                log.warn("[Protocol] Abandoned {} packet(s) after {} failed retransmits (conn={}, peer={}; "
+                        + "e.g. stream {} offset {} len {} fin={}) — receiver has a permanent gap, "
+                        + "that stream's transfer cannot complete",
+                        abandoned, maxRetransmitsBeforeAbandon, conn.getConnectionId(), conn.getPeerId(),
+                        abandonedSample.getStreamId(), abandonedSample.getOffset(),
+                        abandonedSample.getData().length, abandonedSample.isFin());
+            } else {
+                log.warn("[Protocol] Abandoned {} non-stream packet(s) after {} failed retransmits (conn={}, peer={})",
+                        abandoned, maxRetransmitsBeforeAbandon, conn.getConnectionId(), conn.getPeerId());
+            }
+        }
+
+        // The rest of an abandoned stream is useless to the peer: stop sending it
+        // (send loops check isSendAbandoned), drop its other in-flight packets so
+        // they are not retransmitted, and let the node tell the requester.
+        for (long streamId : newlyAbandonedStreams) {
+            int dropped = conn.abandonPacketsForStream(streamId);
+            log.warn("[Protocol] Stream {} to {} abandoned: stopped sending it, dropped {} in-flight packet(s)", streamId, conn.getPeerId(), dropped);
+            for (PacketListener listener : packetListeners) {
+                try {
+                    listener.onStreamSendAbandoned(conn, streamId);
+                } catch (RuntimeException e) {
+                    log.warn("[Protocol] onStreamSendAbandoned failed for stream {}: {}", streamId, e.getMessage());
                 }
             }
+        }
 
-            // The rest of an abandoned stream is useless to the peer: stop sending it
-            // (send loops check isSendAbandoned), drop its other in-flight packets so
-            // they are not retransmitted, and let the node tell the requester.
-            for (long streamId : newlyAbandonedStreams) {
-                int dropped = conn.abandonPacketsForStream(streamId);
-                log.warn("[Protocol] Stream {} to {} abandoned: stopped sending it, dropped {} in-flight packet(s)", streamId, conn.getPeerId(), dropped);
-                for (PacketListener listener : packetListeners) {
-                    try {
-                        listener.onStreamSendAbandoned(conn, streamId);
-                    } catch (RuntimeException e) {
-                        log.warn("[Protocol] onStreamSendAbandoned failed for stream {}: {}", streamId, e.getMessage());
-                    }
-                }
-            }
-
-            // Congestion signal ONLY for gap-detected loss (a later packet was
-            // ACKed past a missing one — real drop evidence). Timeout-detected
-            // loss retransmits WITHOUT shrinking the window, per QUIC RFC 9002
-            // PTO semantics: on jittery paths an RTT spike expires the whole
-            // flight spuriously, and shrinking on those pinned the window at
-            // its floor (~35KB/s) while the path could carry 1MB/s.
-            if (retransmitted > 0 && detection.gapLoss()) {
-                conn.trySignalLoss();
-            }
+        // Congestion signal ONLY for gap-detected loss (a later packet was
+        // ACKed past a missing one — real drop evidence). Timeout-detected
+        // loss retransmits WITHOUT shrinking the window, per QUIC RFC 9002
+        // PTO semantics: on jittery paths an RTT spike expires the whole
+        // flight spuriously, and shrinking on those pinned the window at
+        // its floor (~35KB/s) while the path could carry 1MB/s.
+        if (retransmitted > 0 && detection.gapLoss()) {
+            conn.trySignalLoss();
         }
     }
 
@@ -2139,6 +2251,19 @@ public class Protocol {
          * thread: do not block.
          */
         default void onStreamStopSendingReceived(PeerConnection connection, long streamId, long errorCode) {}
+
+        /**
+         * The peer closed the connection; it is already removed. Called on the
+         * receive thread: do not block.
+         */
+        default void onConnectionClosed(PeerConnection connection) {}
+
+        /**
+         * The peer started over on this connection (restart, or a rebuilt connection):
+         * its stream IDs begin again, so anything kept per stream is void. Called on
+         * the receive thread: do not block.
+         */
+        default void onConnectionReset(PeerConnection connection) {}
     }
 
     /**

@@ -212,6 +212,8 @@ After IP verification, per-IP rate limiting is enforced using a token bucket alg
 | Max Packets/Second/IP | 100 | Steady-state rate limit per source IP |
 | Burst Capacity | 200 packets | Maximum token bucket size, allowing short bursts |
 
+> The default suits a node that serves small requests. At 1,350 bytes a packet, 100 packets a second is about 135 KB/s for everyone behind one address. A node that receives larger transfers MUST raise it (1 MB/s needs about 800), or leave the limit off.
+
 Packets that exceed the rate limit MUST be silently dropped. The responder MUST NOT send any response to rate-limited packets.
 
 #### Token Bucket Algorithm
@@ -281,7 +283,7 @@ The cleanup routine SHOULD execute in a background thread or equivalent mechanis
 
 3. **Memory Exhaustion Prevention.** The max pending challenges limit (default: 10,000) bounds the memory consumed by outstanding challenge state. An attacker cannot force the responder to allocate unbounded memory by sending a flood of HELLO packets.
 
-4. **Amplification Prevention.** Before PoW verification, the responder only sends small CHALLENGE packets (18 bytes of control payload), not expensive PUBLIC_KEY responses. This minimizes the amplification factor for reflected attacks.
+4. **Amplification Prevention.** Before PoW verification, the responder only sends small CHALLENGE packets (26 bytes of control payload), not expensive PUBLIC_KEY responses. This minimizes the amplification factor for reflected attacks.
 
 5. **Adaptive Response.** Dynamic difficulty adjustment allows the system to automatically increase protection under sustained attack without manual intervention. The increase step of 2 bits quadruples the expected work per adjustment, providing rapid escalation.
 
@@ -294,12 +296,13 @@ The cleanup routine SHOULD execute in a background thread or equivalent mechanis
 |Ver|Date|Changes|
 |---|---|---|
 |1|2026-03-28|Initial specification.|
+|1 (rev)|2026-12-23|Corrected the CHALLENGE payload size (26 bytes, not 18) and noted what the default packet rate means for transfers.|
 
 ## Related Protocols
 
 - **FUDP0V1_FUDP** -- Foundational rules for all FUDP protocols, including byte order, variable-length integer encoding, and conformance requirements.
 - **FUDP1 (Core Transport)** -- Defines the CONTROL packet format used to carry CHALLENGE and CHALLENGE_RESPONSE payloads, as well as the HELLO and PUBLIC_KEY packets referenced in the challenge flow.
-- **FUDP4 (Security)** -- Defines the handshake cryptography and session key establishment that DDoS defense protects from abuse.
+- **FUDP4 (Security)** -- Defines the handshake cryptography that DDoS defense protects from abuse.
 - **FTSP11 (Ecc256K1AesGcm256)** -- Defines the ECDH key agreement that constitutes the "expensive cryptographic operation" this specification aims to protect.
 
 ## Reference Implementation

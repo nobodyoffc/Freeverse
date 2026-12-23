@@ -110,6 +110,21 @@ public class PacketCrypto {
         return senderId;
     }
 
+    // Bundle layout: algorithm (6), type (1), sender public key (33), IV, cipher.
+    private static final int BUNDLE_PUBKEY_OFFSET = 7;
+    private static final int PUBKEY_LENGTH = 33;
+
+    /**
+     * True if the sender key this (not yet authenticated) packet claims is one we
+     * already share a secret with, so that decrypting it costs no ECDH.
+     */
+    public boolean isKnownSender(Packet packet) {
+        byte[] bundle = packet.getEncryptedPayload();
+        int end = BUNDLE_PUBKEY_OFFSET + PUBKEY_LENGTH;
+        return bundle != null && bundle.length >= end
+                && cryptoManager.hasSharedSecret(java.util.Arrays.copyOfRange(bundle, BUNDLE_PUBKEY_OFFSET, end));
+    }
+
     /**
      * Get the crypto manager.
      */

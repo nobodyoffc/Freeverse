@@ -173,7 +173,11 @@ The combination of **Timestamp** and **Session Epoch** provides replay protectio
 
 - The **Session Epoch** changes each time a node restarts, invalidating all packets from previous sessions.
 - The **Timestamp** allows receivers to reject packets that are too old.
-- Receivers SHOULD maintain a window of recently seen Packet Numbers per connection and reject duplicates.
+- Receivers MUST maintain a window of recently seen Packet Numbers per connection and reject duplicates.
+
+Senders MUST include the timestamp in every encrypted packet, packets with only ACK frames included. Earlier versions left it out of those, so receivers still meet ACK-only packets without one; FUDP4 ([Packets Without a Timestamp](FUDP4V1_Security.md#packets-without-a-timestamp)) says what they may do.
+
+A captured packet stays authentic forever, so receivers MUST run the replay check of FUDP4 **before the packet has any effect**: before it creates, moves, resets or closes a connection.
 
 ---
 
@@ -365,7 +369,7 @@ ACK Range {
 
 | Field | Type | Description |
 |---|---|---|
-| Gap | varint | Number of consecutive unacknowledged packets in the gap |
+| Gap | varint | Number of consecutive unacknowledged packets in the gap **minus one** (a gap always has at least one). With the previous range ending at `p`, this range starts at `p - Gap - 2` |
 | ACK Range Length | varint | Number of consecutive acknowledged packets in this range minus one |
 
 #### Reconstructing Acknowledged Packet Numbers
@@ -521,12 +525,10 @@ STREAM Frame {
 
 Stream IDs are varint-encoded unsigned integers. The two least significant bits of the Stream ID carry semantics:
 
-| Bits 0-1 | Initiated By | Type |
+| Bit | Value 0 | Value 1 |
 |---|---|---|
-| 0x00 | Initiator | Bidirectional |
-| 0x01 | Responder | Bidirectional |
-| 0x02 | Initiator | Unidirectional |
-| 0x03 | Responder | Unidirectional |
+| 0 | Opened by the endpoint with the lower FID | Opened by the endpoint with the higher FID |
+| 1 | Bidirectional | Unidirectional |
 
 See FUDP2 (Stream ID Encoding) for the required parity-assignment rule (bit 0) and the failure mode it closes: two independent local allocators sharing one ID space cannot stay collision-free by convention alone, so each endpoint MUST derive its parity deterministically rather than by negotiation.
 
@@ -620,14 +622,21 @@ Implementations MUST therefore resolve inbound packets to a connection primarily
 - The packet's Connection ID matches that connection's previously observed remote Connection ID, AND
 - The packet's source address differs from the connection's currently tracked address.
 
+The procedure runs only for a packet that has authenticated and passed the replay check of FUDP4.
+
 ```
-PROCEDURE resolve_connection(senderId, remoteConnId, sourceAddress):
-    conn = lookup_by_remote_connection_id(remoteConnId)
-    IF conn != NULL AND conn.peerId == senderId:
-        IF conn.trackedAddress != sourceAddress:
+PROCEDURE resolve_connection(senderId, remoteConnId, sourceAddress, packet):
+    conn = lookup_by_remote_connection_id(senderId, remoteConnId)
+    IF conn != NULL:
+        -- Only the newest packet says where the peer is now: a delayed or
+        -- re-sent one must not move the connection back
+        IF packet.number is the highest seen on (senderId, remoteConnId)
+           AND conn.trackedAddress != sourceAddress:
             migrate_address(conn, sourceAddress)   -- keep all connection state
         RETURN conn
 
+    IF packet has no timestamp:
+        DROP                                       -- its age is unknown
     conn = lookup_or_create_by(senderId, sourceAddress)
     IF conn.knownRemoteConnectionId == 0:
         bind_remote_connection_id(remoteConnId, conn)
@@ -635,10 +644,18 @@ PROCEDURE resolve_connection(senderId, remoteConnId, sourceAddress):
         -- Same peer+address, but the peer is using a DIFFERENT connection id
         -- than before: it rebuilt its connection object (fresh packet-number
         -- space and streams) without a full restart. Treat like peer restart.
+        -- A packet sent earlier than one already received on the current
+        -- connection is a late one from the previous: drop it instead.
+        IF packet.timestamp < conn.newestPeerTimestamp:
+            DROP
         reset_connection_state(conn)               -- see Peer Restart handling
         bind_remote_connection_id(remoteConnId, conn)
     RETURN conn
 ```
+
+A packet whose only frame is CONNECTION_CLOSE closes the connection bound to its Connection ID, or one at that address whose remote Connection ID is not yet known. It MUST NOT close any other connection, nor create one.
+
+When a *different* peer appears at an address, implementations MUST NOT remove the connection of the peer that was there: a source address can be spoofed. The old connection's own packets are still found by Connection ID, and it otherwise ends by the idle timeout.
 
 Migration MUST preserve the connection's packet-number space, replay-protection window, open streams (including retired-stream tombstones), congestion controller state, and RTT estimate — only the tracked destination address changes. Migration SHOULD be logged (address, connection ID) for operational diagnosis, since a rebind is otherwise invisible to the application layer.
 
@@ -663,7 +680,8 @@ Either endpoint MAY terminate the connection at any time:
 1. Send a packet containing a CONNECTION_CLOSE frame with the appropriate error code.
 2. The FIN flag (bit 4) MAY be set in the packet header, but the Java reference implementation relies on the CONNECTION_CLOSE frame itself.
 3. The connection transitions to CLOSING state.
-4. After a drain period (recommended: 3 times the estimated RTT, minimum 3,000 ms), transition to CLOSED state and release all connection resources.
+4. After a drain period (recommended: 3 times the estimated RTT, minimum 3,000 ms), transition to CLOSED state and release all connection resources. An implementation MAY skip the drain period, as the Java reference does when it receives a CONNECTION_CLOSE. The replay window MUST be kept either way (FUDP4).
+5. An endpoint that receives a CONNECTION_CLOSE SHOULD at once fail everything still waiting for an answer on that connection, rather than let it time out.
 
 ```
 PROCEDURE close_connection(connection, error_code, reason):
@@ -729,11 +747,11 @@ Two mistakes produced oversize packets before 2026-09-22. The crypto overhead wa
 
 3. **Header integrity.** The 21-byte serialized header is bound as AEAD AAD in the reference implementation. Tampering with header fields (version, flags, connection ID, packet number) causes tag verification failure.
 
-4. **Replay Protection.** Session Epoch and monotonically increasing Packet Numbers together prevent replay attacks. Receivers SHOULD maintain a sliding window of accepted packet numbers and reject duplicates.
+4. **Replay Protection.** Timestamps and monotonically increasing Packet Numbers together prevent replay attacks. Receivers MUST check both before a packet has any effect (FUDP4).
 
 5. **Connection ID Confidentiality.** Connection IDs are transmitted in plaintext. On-path observers can correlate packets belonging to the same connection. This is an accepted trade-off for enabling stateless routing and multiplexing.
 
-6. **Handshake Vulnerability.** The HELLO/PUBLIC_KEY exchange is unauthenticated plaintext. This makes the initial handshake susceptible to active man-in-the-middle attacks. Implementations SHOULD verify the responder's public key against a known FID or trusted peer book before transmitting sensitive data. DDoS mitigation via proof-of-work challenges (FUDP5) provides an additional layer of protection during handshake.
+6. **Handshake Vulnerability.** The HELLO/PUBLIC_KEY exchange is unauthenticated plaintext, so anyone on the path can answer with a key of their own. An initiator that knows the peer's FID MUST check that the key it receives hashes to that FID, and MUST NOT use it otherwise (FUDP4). One that knows only an address has nothing to check against and is open to an active man-in-the-middle. DDoS mitigation via proof-of-work challenges (FUDP5) provides an additional layer of protection during handshake.
 
 7. **Denial of Service.** Implementations MUST enforce connection limits per peer (recommended: 5) and SHOULD implement rate limiting on CONTROL packets to mitigate resource exhaustion attacks.
 
@@ -759,6 +777,7 @@ A packet dropped this way decrypted and authenticated correctly; only its frames
 |1 (rev)|2026-09-22|[Packet Size Budget](#packet-size-budget): Max Packet Size is a hard limit. Crypto overhead corrected from ~52 to 68 bytes. STREAM chunks are budgeted for the worst-case header, and a piggybacked ACK must fit or be sent alone. Previously, traffic in both directions produced packets up to 264 bytes over the limit.|
 |1 (rev)|2026-09-22|Added DATAGRAM (`0x10`, FUDP7) to the Frame Type Summary and reserved `0x06`/`0x07`. A packet with a DATAGRAM frame MUST carry a timestamp. [Versioning](#versioning): corrected the claim that new frame types are backward-compatible — an unknown type loses the whole packet, so new types need known peer support first — and required that such a parse failure not be counted as a decrypt failure.|
 |1 (rev)|2026-07-14|Added [Path Migration](#path-migration): Connection ID (not source address) MUST be the primary key for resolving inbound packets to a connection, and an address change on an already-known Connection ID MUST migrate the existing connection rather than create a phantom new one. Discovered via a field failure where a NAT rebind mid-upload caused colliding stream IDs between a phantom connection and the real one, silently swallowing responses via stream-retirement tombstones.
+|1 (rev)|2026-12-23|From a code and protocol review. (1) The replay check MUST come before connection resolution: a captured packet could close a connection, move it to another address, or reset it and have old requests executed again. Only the newest packet migrates a connection, and remote Connection IDs are looked up together with the peer. (2) Every encrypted packet MUST carry a timestamp, ACK-only ones included. (3) A discovered key MUST match the FID. (4) ACK `Gap` is the number of missing packets minus one, as the pseudocode, FUDP3 and all implementations have it. (5) Stream ID bit 0 is set by comparing FIDs, not by who initiated. (6) The drain period is optional; a received close fails what is pending.|
 
 ---
 

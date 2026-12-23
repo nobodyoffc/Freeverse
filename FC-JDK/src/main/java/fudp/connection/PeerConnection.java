@@ -101,6 +101,17 @@ public class PeerConnection {
     // its connection state (fresh packet-number space) without restarting.
     private volatile long remoteConnectionId = 0;
 
+    /** Newest sender timestamp seen on the bound remoteConnectionId (peer's clock). */
+    private volatile long lastPeerTimestamp = 0;
+
+    public long getLastPeerTimestamp() {
+        return lastPeerTimestamp;
+    }
+
+    public void onPeerTimestamp(long timestamp) {
+        if (timestamp > lastPeerTimestamp) lastPeerTimestamp = timestamp;
+    }
+
     public PeerConnection(String peerId, SocketAddress address, long connectionId) {
         this(peerId, address, connectionId, 2000);
     }
@@ -698,6 +709,11 @@ public class PeerConnection {
      */
     public void resetForPeerRestart() {
         sentPackets.clear();
+        // Those packets will never be ACKed: left in bytesInFlight, they would hold
+        // that much of the window closed for the rest of the connection.
+        congestionControl.reset();
+        suspectedLostPacketNumbers.clear();
+        lossCountedBytes.clear();
         abandonedSendStreams.clear();
         abandonedSendOrder.clear();
         clearRecvStopped();

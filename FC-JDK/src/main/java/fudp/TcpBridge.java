@@ -45,6 +45,8 @@ public final class TcpBridge {
     static final int PER_ADDRESS = 16, TOTAL = 4096;
     /** A connection that carries nothing for this long is closed. */
     static final int IDLE_MS = 5 * 60_000;
+    /** Pause after a failed accept. */
+    static final int ACCEPT_RETRY_MS = 200;
 
     private final BiConsumer<byte[], SocketAddress> inbound;
     private final Consumer<String> log;
@@ -54,7 +56,8 @@ public final class TcpBridge {
 
     /**
      * @param inbound gets each packet and the address it is from, on the
-     *                connection's reader thread; it must hand it on quickly
+     *                connection's reader thread. While it blocks, nothing more is read
+     *                from that connection, so TCP slows the peer down.
      */
     public TcpBridge(BiConsumer<byte[], SocketAddress> inbound, Consumer<String> log) {
         this.inbound = inbound;
@@ -67,18 +70,36 @@ public final class TcpBridge {
         server = s;
         Thread t = new Thread(() -> {
             while (!closed) {
+                Socket socket;
                 try {
-                    Socket socket = s.accept();
+                    socket = s.accept();
+                } catch (IOException e) {
+                    if (closed) break;
+                    log.accept("tcp accept: " + e.getMessage());
+                    // Usually out of file descriptors, which fails again at once:
+                    // give connections time to close rather than spin.
+                    try {
+                        Thread.sleep(ACCEPT_RETRY_MS);
+                    } catch (InterruptedException interrupted) {
+                        break;
+                    }
+                    continue;
+                }
+                try {
                     if (!admit(socket)) {
                         socket.close();
                         continue;
                     }
                     socket.setTcpNoDelay(true);
                     socket.setSoTimeout(IDLE_MS);
-                    SocketAddress from = socket.getRemoteSocketAddress();
-                    start(from, socket);
+                    start(socket.getRemoteSocketAddress(), socket);
                 } catch (IOException e) {
-                    if (!closed) log.accept("tcp accept: " + e.getMessage());
+                    // This connection only (e.g. reset before we got to it)
+                    try {
+                        socket.close();
+                    } catch (IOException ignored) {
+                        // closing anyway
+                    }
                 }
             }
         }, "fudp-tcp-accept-" + port);

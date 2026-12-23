@@ -112,7 +112,12 @@ public class CryptoManager {
         this.ecdhCache = new LinkedHashMap<>(16, 0.75f, true);
 
         // Generate random session epoch at startup
-        this.sessionEpoch = secureRandom.nextLong();
+        // (0 means "omitted" on the wire).
+        long epoch;
+        do {
+            epoch = secureRandom.nextLong();
+        } while (epoch == 0);
+        this.sessionEpoch = epoch;
 
         // Warm up JVM crypto - first encryption is slow due to class loading and JIT
         warmUp();
@@ -338,7 +343,10 @@ public class CryptoManager {
             throw new RuntimeException("Decryption failed: missing sender public key");
         }
 
-        byte[] sharedSecret = getOrComputeSharedSecret(peerPubKey);
+        // Cache the secret only once the packet has authenticated: anyone can put any
+        // key in a packet, and caching those would evict the real peers' secrets.
+        byte[] cached = getCachedSharedSecret(peerPubKey);
+        byte[] sharedSecret = cached != null ? cached : computeSharedSecret(peerPubKey);
 
         // Fast path: reuse ThreadLocal instances
         try {
@@ -349,7 +357,9 @@ public class CryptoManager {
             byte[] symKey = deriveSymKey(sharedSecret, iv);
 
             // Fast AES-GCM decryption (reuses ThreadLocal Cipher)
-            return aesGcmDecrypt(ciphertext, symKey, iv, aad);
+            byte[] plaintext = aesGcmDecrypt(ciphertext, symKey, iv, aad);
+            if (cached == null) cacheSharedSecret(peerPubKey, sharedSecret);
+            return plaintext;
         } catch (Exception e) {
             // Distinguish AEAD tag failure (attack signal) from other faults.
             // AEADBadTagException can be wrapped, so unwrap one level.
@@ -464,17 +474,34 @@ public class CryptoManager {
      * raw pubkey bytes wrapped in BytesKey — no per-packet hex allocation.
      */
     private byte[] getOrComputeSharedSecret(byte[] peerPublicKey) {
-        BytesKey key = new BytesKey(peerPublicKey);
-        synchronized (ecdhCache) {
-            byte[] cached = ecdhCache.get(key); // promotes in access order
-            if (cached != null) {
-                return cached;
-            }
-        }
+        byte[] cached = getCachedSharedSecret(peerPublicKey);
         // Compute outside the lock — ECDH is ~ms of CPU and we don't want
         // to block other lookups while it runs.
-        byte[] secret = Ecc256K1AesGcm256.getInstance()
-                .getSharedSecret(localPrivateKey, peerPublicKey);
+        return cached != null ? cached
+                : cacheSharedSecret(peerPublicKey, computeSharedSecret(peerPublicKey));
+    }
+
+    /**
+     * True if packets with this sender key need no ECDH: we have sent to this key,
+     * or a packet from it has authenticated.
+     */
+    public boolean hasSharedSecret(byte[] peerPublicKey) {
+        return getCachedSharedSecret(peerPublicKey) != null;
+    }
+
+    private byte[] getCachedSharedSecret(byte[] peerPublicKey) {
+        synchronized (ecdhCache) {
+            return ecdhCache.get(new BytesKey(peerPublicKey)); // promotes in access order
+        }
+    }
+
+    private byte[] computeSharedSecret(byte[] peerPublicKey) {
+        return Ecc256K1AesGcm256.getInstance().getSharedSecret(localPrivateKey, peerPublicKey);
+    }
+
+    /** @return the cached secret: the one given, or one cached concurrently */
+    private byte[] cacheSharedSecret(byte[] peerPublicKey, byte[] secret) {
+        BytesKey key = new BytesKey(peerPublicKey);
         synchronized (ecdhCache) {
             byte[] existing = ecdhCache.get(key);
             if (existing != null) {

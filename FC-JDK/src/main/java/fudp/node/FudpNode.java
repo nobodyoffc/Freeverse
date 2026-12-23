@@ -21,6 +21,7 @@ import fudp.transport.DatagramResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -39,6 +40,12 @@ public class FudpNode implements Protocol.PacketListener {
     private static final Logger log = LoggerFactory.getLogger(FudpNode.class);
 
     private record RequestEntry(long connectionId, long createdAt) {}
+
+    /** The requester chooses the request ID, so two peers may use the same one. */
+    private record RequestKey(String peerId, long requestId) {}
+
+    /** A NOTIFY waiting for this peer's NOTIFY_ACK; {@code future} only if a caller blocks on it. */
+    private record PendingNotify(String peerId, long connectionId, long sentAt, CompletableFuture<Boolean> future) {}
 
     private final Protocol protocol;
     private final NodeConfig config;
@@ -83,11 +90,8 @@ public class FudpNode implements Protocol.PacketListener {
     private final Map<String, Long> lastPongInfoSent;
     private final List<MeterListener> meterListeners = new CopyOnWriteArrayList<>();
     
-    /** Pending notify ACKs for RTT measurement */
-    private final Map<Long, Long> pendingNotifyAcks = new ConcurrentHashMap<>();
-
-    /** Pending ACK futures for blocking sendNotifyWaitAck calls */
-    private final Map<Long, CompletableFuture<Boolean>> pendingAckFutures = new ConcurrentHashMap<>();
+    /** NOTIFYs sent with NEED_ACK, by messageId */
+    private final Map<Long, PendingNotify> pendingNotifies = new ConcurrentHashMap<>();
 
     /** Per-connection, per-stream message assemblers for reassembling chunked messages.
      *  Outer key = connectionId, inner key = streamId.
@@ -96,7 +100,7 @@ public class FudpNode implements Protocol.PacketListener {
 
     /** Maps inbound requestId to the connectionId it arrived on, for response routing affinity.
      *  Entries are cleaned up when the response is sent or the connection is closed. */
-    private final Map<Long, RequestEntry> requestIdToConnectionId = new ConcurrentHashMap<>();
+    private final Map<RequestKey, RequestEntry> requestIdToConnectionId = new ConcurrentHashMap<>();
 
     /**
      * Outbound requests awaiting responses, keyed by messageId. Inbound stream data
@@ -364,7 +368,7 @@ public class FudpNode implements Protocol.PacketListener {
         RequestMessage request = new RequestMessage(messageId, serviceName, data);
 
         CompletableFuture<ResponseMessage> future = new CompletableFuture<>();
-        messageHandler.registerPendingRequest(messageId, future);
+        messageHandler.registerPendingRequest(messageId, conn.getPeerId(), conn.getConnectionId(), future);
 
         log.debug("[FudpNode] Sending request to {} (messageId={}, streamId={}, service={}, dataLen={})",
                 peerId, messageId, stream.getStreamId(), serviceName, data.length);
@@ -399,7 +403,7 @@ public class FudpNode implements Protocol.PacketListener {
         // (1 second per 100KB). Extended whenever response data arrives.
         long idleTimeoutMs = config.getRequestTimeoutMs()
                 + (encoded.length / (100L * 1024)) * 1000L;
-        watchPendingRequest(messageId, peerId, future, idleTimeoutMs, receiveProgress);
+        watchPendingRequest(messageId, conn.getPeerId(), future, idleTimeoutMs, receiveProgress);
 
         return future;
     }
@@ -495,8 +499,9 @@ public class FudpNode implements Protocol.PacketListener {
      * If the original connection was evicted, falls back to any connection for the peer.
      */
     public void respond(String peerId, long connectionId, long requestId, int statusCode, byte[] data) throws IOException {
-        requestIdToConnectionId.remove(requestId);
         PeerConnection conn = protocol.getConnectionManager().getByConnectionId(connectionId);
+        String requester = conn != null ? conn.getPeerId() : peerId;
+        if (requester != null) requestIdToConnectionId.remove(new RequestKey(requester, requestId));
         if (conn != null) {
             sendResponseOnConnection(conn, requestId, statusCode, data);
         } else if (peerId != null) {
@@ -517,7 +522,7 @@ public class FudpNode implements Protocol.PacketListener {
      */
     public void respond(String peerId, long requestId, int statusCode, byte[] data) throws IOException {
         // Try connection-affine routing first
-        RequestEntry entry = requestIdToConnectionId.remove(requestId);
+        RequestEntry entry = requestIdToConnectionId.remove(new RequestKey(peerId, requestId));
         if (entry != null) {
             PeerConnection conn = protocol.getConnectionManager().getByConnectionId(entry.connectionId());
             if (conn != null) {
@@ -620,7 +625,7 @@ public class FudpNode implements Protocol.PacketListener {
 
         // Register pending request
         CompletableFuture<ResponseMessage> future = new CompletableFuture<>();
-        messageHandler.registerPendingRequest(messageId, future);
+        messageHandler.registerPendingRequest(messageId, conn.getPeerId(), conn.getConnectionId(), future);
 
         // Combine envelope + binary stream into a single SequenceInputStream
         long totalOnWire = envelopeBytes.length + dataStreamLength;
@@ -651,7 +656,7 @@ public class FudpNode implements Protocol.PacketListener {
         // Extended whenever response data arrives or the peer ACKs our upload.
         long idleTimeoutMs = config.getRequestTimeoutMs()
                 + (totalOnWire / (100L * 1024)) * 1000L;
-        watchPendingRequest(messageId, peerId, future, idleTimeoutMs, receiveProgress);
+        watchPendingRequest(messageId, conn.getPeerId(), future, idleTimeoutMs, receiveProgress);
 
         return future;
     }
@@ -672,8 +677,9 @@ public class FudpNode implements Protocol.PacketListener {
             String peerId, long connectionId, long requestId, int statusCode,
             byte[] headerData, java.io.InputStream dataStream, long dataStreamLength) throws IOException {
 
-        requestIdToConnectionId.remove(requestId);
         PeerConnection conn = protocol.getConnectionManager().getByConnectionId(connectionId);
+        String requester = conn != null ? conn.getPeerId() : peerId;
+        if (requester != null) requestIdToConnectionId.remove(new RequestKey(requester, requestId));
         if (conn == null && peerId != null) {
             log.warn("[FudpNode] Connection {} gone for streaming requestId={}, falling back to any connection for {}",
                     connectionId, requestId, peerId);
@@ -693,7 +699,7 @@ public class FudpNode implements Protocol.PacketListener {
             String peerId, long requestId, int statusCode,
             byte[] headerData, java.io.InputStream dataStream, long dataStreamLength) throws IOException {
 
-        RequestEntry entry = requestIdToConnectionId.remove(requestId);
+        RequestEntry entry = requestIdToConnectionId.remove(new RequestKey(peerId, requestId));
         PeerConnection conn = null;
         if (entry != null) {
             conn = protocol.getConnectionManager().getByConnectionId(entry.connectionId());
@@ -791,7 +797,7 @@ public class FudpNode implements Protocol.PacketListener {
         ping.setWantInfo(wantInfo);
 
         log.debug("[FudpNode] Sending ping to peer {} (messageId={}, wantInfo={}, timeoutMs={})", peerId, msgId, wantInfo, timeoutMs);
-        CompletableFuture<PongMessage> future = messageHandler.awaitPong(msgId);
+        CompletableFuture<PongMessage> future = messageHandler.awaitPong(msgId, conn.getPeerId(), conn.getConnectionId());
         scheduler.schedule(() -> {
             if (!future.isDone()) {
                 log.warn("[FudpNode] Ping timeout for peer {} (messageId={}, timeoutMs={})", peerId, msgId, timeoutMs);
@@ -892,11 +898,16 @@ public class FudpNode implements Protocol.PacketListener {
         msg.setMessageId(messageId);
         msg.setFlag(AppMessage.FLAG_NEED_ACK);
 
+        // Registered before sending: on a fast path the ACK is back before the send returns
+        pendingNotifies.put(messageId, new PendingNotify(conn.getPeerId(), conn.getConnectionId(),
+                System.currentTimeMillis(), null));
         byte[] encoded = MessageCodec.encode(msg);
-        protocol.sendAndClose(stream, encoded);
-
-        // Register for ACK tracking
-        pendingNotifyAcks.put(messageId, System.currentTimeMillis());
+        try {
+            protocol.sendAndClose(stream, encoded);
+        } catch (IOException | RuntimeException e) {
+            pendingNotifies.remove(messageId);
+            throw e;
+        }
         return messageId;
     }
 
@@ -935,13 +946,11 @@ public class FudpNode implements Protocol.PacketListener {
         msg.setFlag(AppMessage.FLAG_NEED_ACK);
 
         CompletableFuture<Boolean> ackFuture = new CompletableFuture<>();
-        pendingAckFutures.put(messageId, ackFuture);
-        pendingNotifyAcks.put(messageId, System.currentTimeMillis());
-
-        byte[] encoded = MessageCodec.encode(msg);
-        protocol.sendAndClose(stream, encoded);
+        pendingNotifies.put(messageId, new PendingNotify(conn.getPeerId(), conn.getConnectionId(),
+                System.currentTimeMillis(), ackFuture));
 
         try {
+            protocol.sendAndClose(stream, MessageCodec.encode(msg));
             return ackFuture.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             log.debug("[FudpNode] ACK timeout for messageId={} to {}, abandoning retransmissions", messageId, peerId);
@@ -958,8 +967,7 @@ public class FudpNode implements Protocol.PacketListener {
             conn.abandonPacketsForStream(streamId);
             return false;
         } finally {
-            pendingAckFutures.remove(messageId);
-            pendingNotifyAcks.remove(messageId);
+            pendingNotifies.remove(messageId);
         }
     }
 
@@ -1191,7 +1199,7 @@ public class FudpNode implements Protocol.PacketListener {
                                     assembler.setWaiterChecked(true);
                                     int t = assembler.getHeaderType();
                                     if ((t == MessageType.RESPONSE.getCode() || t == MessageType.ERROR.getCode())
-                                            && !messageHandler.hasPendingRequest(assembler.getHeaderMessageId())) {
+                                            && !messageHandler.hasPendingRequest(assembler.getHeaderMessageId(), peerId)) {
                                         unwanted = true;
                                     }
                                 }
@@ -1267,6 +1275,9 @@ public class FudpNode implements Protocol.PacketListener {
                             connAssemblers.remove(streamId);
                             if (connAssemblers.isEmpty()) {
                                 streamAssemblers.remove(connId);
+                            }
+                            synchronized (assembler) {
+                                assembler.markDropped();
                             }
                             // Retire so late frames of the oversized message are dropped
                             // instead of re-creating the stream and assembler, and ask
@@ -1417,7 +1428,7 @@ public class FudpNode implements Protocol.PacketListener {
                 request.setFileBackedData(message.file(), dataOffset, dataLength);
 
                 if (msgId != 0) {
-                    requestIdToConnectionId.put(msgId, new RequestEntry(ctx.connectionId(), System.currentTimeMillis()));
+                    requestIdToConnectionId.put(new RequestKey(peerId, msgId), new RequestEntry(ctx.connectionId(), System.currentTimeMillis()));
                 }
                 log.debug("[FudpNode] Routing file-backed REQUEST from {} (messageId={}, sid={}, dataLen={}, spill={})",
                         peerId, msgId, sid, dataLength, message.file().getName());
@@ -1524,6 +1535,11 @@ public class FudpNode implements Protocol.PacketListener {
                 // future's failure makes onRequestGivenUp abandon them, so the request
                 // is not delivered later, when nobody waits for its answer.
                 if (future != null) future.completeExceptionally(e);
+            } else if (e instanceof EOFException && outgoing.remove(key, out)) {
+                // The data ran out early (say, a file cut short while being served):
+                // the requester has part of a response that will never be completed.
+                sendErrorFor(conn.getPeerId(), conn.getConnectionId(), messageId, ERROR_CODE_RESPONSE_ABANDONED,
+                        "Response abandoned: its data ended early");
             }
             throw e;
         } finally {
@@ -1828,7 +1844,7 @@ public class FudpNode implements Protocol.PacketListener {
             // Route to message handler (REQUEST, RESPONSE, PONG routed here)
             // Record requestId-to-connectionId mapping for connection-affine response routing
             if (type == MessageType.REQUEST && msgId != 0) {
-                requestIdToConnectionId.put(msgId, new RequestEntry(ctx.connectionId(), System.currentTimeMillis()));
+                requestIdToConnectionId.put(new RequestKey(peerId, msgId), new RequestEntry(ctx.connectionId(), System.currentTimeMillis()));
             }
             if (type == MessageType.RESPONSE) {
                 log.debug("[FudpNode] Routing RESPONSE from {} to messageHandler (messageId={})", peerId, msgId);
@@ -1909,17 +1925,49 @@ public class FudpNode implements Protocol.PacketListener {
      * Clean up all state associated with a connection being removed.
      */
     private void cleanupConnectionState(long connectionId) {
-        // Remove stream assemblers for this connection
-        streamAssemblers.remove(connectionId);
+        dropAssemblers(connectionId);
         // Remove requestId mappings pointing to this connection
         requestIdToConnectionId.values().removeIf(entry -> entry.connectionId() == connectionId);
-        // Remove replay protection window
-        protocol.getReplayProtection().removeConnection(connectionId);
-        // Note: pendingNotifyAcks is keyed by messageId, not connectionId,
-        // so we can't selectively clean by connection. But we can age out stale entries.
+        // NOTIFYs nobody blocks on are only ever removed by their ACK: age them out
         long ackCutoff = System.currentTimeMillis() - config.getRequestTimeoutMs();
-        pendingNotifyAcks.entrySet().removeIf(e -> e.getValue() < ackCutoff);
-        pendingAckFutures.entrySet().removeIf(e -> e.getValue().isDone());
+        pendingNotifies.values().removeIf(p -> p.future() == null && p.sentAt() < ackCutoff);
+    }
+
+    /** Discard every partly received message of a connection, spill files included. */
+    private void dropAssemblers(long connectionId) {
+        Map<Long, MessageFrameAssembler> assemblers = streamAssemblers.remove(connectionId);
+        if (assemblers == null) return;
+        for (MessageFrameAssembler assembler : assemblers.values()) {
+            synchronized (assembler) {
+                assembler.markDropped();
+            }
+        }
+    }
+
+    @Override
+    public void onConnectionReset(PeerConnection connection) {
+        // Its stream IDs start over: the rest of an old message must not be taken
+        // for the beginning of a new one.
+        dropAssemblers(connection.getConnectionId());
+    }
+
+    @Override
+    public void onConnectionClosed(PeerConnection connection) {
+        long connId = connection.getConnectionId();
+        String peerId = connection.getPeerId();
+        cleanupConnectionState(connId);
+        // Nothing sent on it will be answered: say so now, not at the timeout.
+        messageHandler.failPending(connId, new IOException("Connection closed by peer " + peerId));
+        pendingNotifies.forEach((messageId, pending) -> {
+            if (pending.connectionId() == connId && pendingNotifies.remove(messageId, pending)
+                    && pending.future() != null) {
+                pending.future().complete(false);
+            }
+        });
+        NodeEventListener listener = eventListener;
+        if (listener != null) {
+            listener.onPeerDisconnected(peerId, connId);
+        }
     }
 
     private void handlePing(String peerId, long connectionId, PingMessage ping) {
@@ -2013,14 +2061,18 @@ public class FudpNode implements Protocol.PacketListener {
      * error handling deals with.
      */
     private void failPendingAck(String peerId, ErrorMessage error) {
-        long forId = error.getMessageId();
-        CompletableFuture<Boolean> future = pendingAckFutures.remove(forId);
-        if (future == null) return;
-
-        pendingNotifyAcks.remove(forId);
+        PendingNotify pending = takePendingNotify(peerId, error.getMessageId());
+        if (pending == null) return;
         log.debug("[FudpNode] Peer {} rejected notify messageId={} (code={}): {}",
-                peerId, forId, error.getErrorCode(), error.getErrorMessage());
-        future.complete(false);
+                peerId, error.getMessageId(), error.getErrorCode(), error.getErrorMessage());
+        if (pending.future() != null) pending.future().complete(false);
+    }
+
+    /** The NOTIFY {@code peerId} is answering, no longer pending; null if none was sent to that peer. */
+    private PendingNotify takePendingNotify(String peerId, long messageId) {
+        PendingNotify pending = pendingNotifies.get(messageId);
+        return pending != null && pending.peerId().equals(peerId)
+                && pendingNotifies.remove(messageId, pending) ? pending : null;
     }
 
     /**
@@ -2028,20 +2080,15 @@ public class FudpNode implements Protocol.PacketListener {
      */
     private void handleNotifyAck(String peerId, NotifyAckMessage ack) {
         long ackedId = ack.getAckedMessageId();
-        Long sendTime = pendingNotifyAcks.remove(ackedId);
-        
-        if (sendTime != null) {
-            long rttMs = System.currentTimeMillis() - sendTime;
-            if (eventListener != null) {
-                eventListener.onNotifyAck(peerId, ackedId, rttMs);
-            }
-            log.debug("[FudpNode] Notify ACK received for {}, RTT={}ms", ackedId, rttMs);
-        }
+        PendingNotify pending = takePendingNotify(peerId, ackedId);
+        if (pending == null) return;
 
-        CompletableFuture<Boolean> future = pendingAckFutures.remove(ackedId);
-        if (future != null) {
-            future.complete(true);
+        long rttMs = System.currentTimeMillis() - pending.sentAt();
+        if (eventListener != null) {
+            eventListener.onNotifyAck(peerId, ackedId, rttMs);
         }
+        log.debug("[FudpNode] Notify ACK received for {}, RTT={}ms", ackedId, rttMs);
+        if (pending.future() != null) pending.future().complete(true);
     }
 
     /**
@@ -2194,8 +2241,12 @@ public class FudpNode implements Protocol.PacketListener {
         byte[] publicKey = null;
         if (conn != null && conn.getPeerPublicKey() != null) {
             publicKey = conn.getPeerPublicKey();
-        } else if (peer.getPublicKey() != null) {
+        } else if (keyBelongsTo(peer.getPublicKey(), peer.getId())) {
             publicKey = peer.getPublicKey();
+        } else if (peer.getPublicKey() != null) {
+            // Saved before discovered keys were checked, or added wrong
+            log.warn("[FudpNode] Stored public key of {} is not that FID's; discovering it again", peer.getId());
+            peer.setPublicKey(null);
         }
 
         // Resolve addresses from all known endpoints
@@ -2208,6 +2259,14 @@ public class FudpNode implements Protocol.PacketListener {
                 try {
                     publicKey = discoverPublicKey(ep.host, ep.port, timeoutMs)
                             .get(timeoutMs, TimeUnit.MILLISECONDS);
+                    if (publicKey != null && !keyBelongsTo(publicKey, peer.getId())) {
+                        // The answer to a HELLO is not authenticated, but an FID is the
+                        // hash of its key: another key means another node, or someone
+                        // in the middle, who would read all we send.
+                        log.warn("[FudpNode] {}:{} answered for {} with another node's public key; ignored",
+                                ep.host, ep.port, peer.getId());
+                        publicKey = null;
+                    }
                     if (publicKey != null) {
                         SocketAddress addr = new InetSocketAddress(ep.host, ep.port);
                         peerBook.updateFromConnection(peer.getId(), publicKey, addr);
@@ -2251,6 +2310,12 @@ public class FudpNode implements Protocol.PacketListener {
         }
 
         return conn;
+    }
+
+    /** An FID is derived from its public key, so whether they belong together can be checked. */
+    private static boolean keyBelongsTo(byte[] publicKey, String fid) {
+        return publicKey != null && publicKey.length == 33
+                && KeyTools.pubkeyToFchAddr(publicKey).equals(fid);
     }
 
     /**

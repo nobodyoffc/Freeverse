@@ -61,14 +61,12 @@ Stream IDs are variable-length integers encoded using the QUIC-style varint enco
 
 |Bit 1|Bit 0|Type|
 |---|---|---|
-|0|0|Client-initiated, Bidirectional|
-|0|1|Server-initiated, Bidirectional|
-|1|0|Client-initiated, Unidirectional|
-|1|1|Server-initiated, Unidirectional|
+|0|0|Opened by the lower FID, Bidirectional|
+|0|1|Opened by the higher FID, Bidirectional|
+|1|0|Opened by the lower FID, Unidirectional|
+|1|1|Opened by the higher FID, Unidirectional|
 
-New stream IDs within a given type increment by 4, preserving the lower 2 bits. For example, client-initiated bidirectional streams use IDs 0, 4, 8, 12, and so on. Server-initiated bidirectional streams use IDs 1, 5, 9, 13, and so on.
-
-In FUDP's peer-to-peer model, "client" refers to the connection initiator (the peer that sent the first handshake packet) and "server" refers to the responder.
+New stream IDs within a given type increment by 4, preserving the lower 2 bits. The endpoint with the lower FID opens bidirectional streams 0, 4, 8, 12, and so on; the one with the higher FID opens 1, 5, 9, 13, and so on. Who initiated the connection does not matter.
 
 #### Parity Assignment (bit 0)
 
@@ -86,7 +84,7 @@ PROCEDURE assign_local_stream_parity(localFid, remoteFid):
 
 This guarantees the two endpoints' local allocators are permanently disjoint (one strictly even, one strictly odd) regardless of which side initiated the connection, how many times a connection is rebuilt, or how requests interleave. It MUST be applied before the first locally opened stream on a connection, and is idempotent (a later call with the same peer pair is a no-op) since a connection's peer identities never change mid-connection.
 
-Note this diverges from the initiator/responder framing described above: parity is a property of the *identity pair*, not of who sent the first handshake packet. The Java reference implementation implements this as `StreamManager.initLocalStreamParity(parity)`, invoked from both the outbound `Protocol.connect(...)` path and the inbound `Protocol.handleIncomingPacket(...)` path (so it is set correctly regardless of which side is first to send data), and folds the parity into `nextLocalStreamId`'s starting value (also reapplied on `resetForRestart()`, so a rebuilt connection keeps the same parity instead of colliding with its own prior allocations).
+Parity is a property of the *identity pair*, not of who sent the first handshake packet. The Java reference implementation implements this as `StreamManager.initLocalStreamParity(parity)`, invoked from both the outbound `Protocol.connect(...)` path and the inbound `Protocol.handleIncomingPacket(...)` path (so it is set correctly regardless of which side is first to send data), and folds the parity into `nextLocalStreamId`'s starting value (also reapplied on `resetForRestart()`, so a rebuilt connection keeps the same parity instead of colliding with its own prior allocations).
 
 ### Stream States
 
@@ -189,6 +187,8 @@ The reassembly described here reconstructs the ordered *byte stream*. The layer 
 
 ### Flow Control
 
+> **Implementation status.** Sending MAX_DATA, MAX_STREAM_DATA and MAX_STREAMS is optional in v1, and no current implementation does so. Receivers MUST accept these frames but MAY ignore them. What bounds a transfer in practice is the congestion window (FUDP3) at the sender and the out-of-order buffer cap below at the receiver. A sender MUST NOT wait for these frames.
+
 FUDP implements two levels of flow control to prevent a fast sender from overwhelming a slow receiver. Both levels operate on byte counts. Flow control does not apply to control frames -- only to STREAM frame payload bytes.
 
 #### Stream-Level Flow Control
@@ -250,7 +250,7 @@ The following rules govern stream creation:
 1. Locally initiated streams use base IDs 0, 4, 8, 12, ... or 1, 5, 9, 13, ..., as determined by the two least significant bits of the stream ID. Which base an endpoint uses is fixed by its parity assignment (see [Parity Assignment (bit 0)](#stream-id-encoding)) — a deterministic function of the two endpoints' identities — not by connection-establishment role.
 2. Stream IDs MUST be used in monotonically increasing order within each type. An implementation MUST NOT skip stream IDs. If stream ID N is opened, all streams with IDs less than N of the same type MUST be considered implicitly opened.
 3. If a received STREAM frame references a stream ID that does not yet exist locally, the implementation MUST create the stream automatically and transition it to the OPEN state -- unless that stream ID has been retired (see [Stream Retirement](#stream-retirement)), in which case the frame MUST be dropped without creating a stream.
-4. If creating a new stream would cause the total number of streams of that type to exceed the stream count limit, the implementation SHOULD send a CONNECTION_CLOSE frame with error code STREAM_LIMIT_ERROR and close the connection. The Java reference implementation currently returns `null` for over-limit remote stream creation and drops the frame.
+4. If creating a new stream would cause the total number of streams of that type to exceed the stream count limit, the implementation MUST NOT create it. It SHOULD drop the frame and MAY instead close the connection with STREAM_LIMIT_ERROR. The Java reference implementation drops the frame: closing would end every other stream on the connection because of one burst.
 
 ### Stream Closing
 
@@ -337,7 +337,7 @@ Upon detecting a stream state error, an implementation SHOULD close the connecti
 
 ## Security Considerations
 
-1. **Resource exhaustion.** A malicious peer could attempt to open a large number of streams or send data beyond flow control limits to exhaust the receiver's memory. Implementations MUST enforce stream count limits and flow control limits strictly. Violations MUST result in connection closure.
+1. **Resource exhaustion.** A malicious peer could attempt to open a large number of streams or send data beyond flow control limits to exhaust the receiver's memory. Implementations MUST enforce the stream count limit and the out-of-order buffer cap. How each is enforced is defined in [Stream Opening](#stream-opening) and [Flow Control](#flow-control).
 
 2. **Stream ID predictability.** Stream IDs follow a deterministic pattern. This is by design and does not constitute a security weakness, as all FUDP data packets are encrypted (FUDP4). An observer cannot determine stream IDs from the ciphertext.
 
@@ -357,6 +357,7 @@ Upon detecting a stream state error, an implementation SHOULD close the connecti
 |1 (rev)|2026-12-08|Added the out-of-order buffer cap (receiver resource limit, reference 64 MB) and Retire on abandonment: a stream over the cap, or with no in-order progress for a stall period counted only while the connection receives packets, is retired, its buffers freed, and its pending request failed — the connection is kept (previously the cap closed the whole connection and stalled streams were held until it closed). Wire format unchanged. Discovered via an out-of-memory crash on a mobile receiver downloading a large file over a very lossy network: the sender abandoned a lost packet, and the rest of the file piled up in the out-of-order buffer of a stream that was never released, once per retry.|
 |1 (rev)|2026-12-08|Added [STOP_SENDING](#stop_sending) (frame type `0x11`): a receiver that drops a stream unfinished — stalled, or too large to hold — asks the sender to stop, again on each later frame for it, at most one packet per connection per second. It is never sent for a stream that completed, travels alone in a packet, is not ack-eliciting and is never retransmitted. The sender treats the stream as abandoned (FUDP3 §4.3) without sending ERROR 2003, and fails its own request if the stream carried one. Exempt from FUDP1's capability rule because an older peer loses only that packet. Previously the sender kept sending, and retransmitting, a dropped stream for minutes, competing with the user's retry on the same weak link.|
 |1 (rev)|2026-12-09|STOP_SENDING error code 3 (CANCELLED): a response to a request the receiver has given up is dropped and stopped (FUDP6).|
+|1 (rev)|2026-12-23|Corrections to match the implementations: stream ID bit 0 is set by comparing FIDs, not by client and server role; sending MAX_* frames is optional and not done by any implementation; a frame over the stream limit is dropped rather than closing the connection.|
 
 ## Related Protocols
 

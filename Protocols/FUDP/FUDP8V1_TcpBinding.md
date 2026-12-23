@@ -61,6 +61,7 @@ A reflexive address a server reports for a TCP peer (for example, a CALL relay's
 - A server MAY listen for FUDP over TCP beside its UDP port. It SHOULD listen on TCP 443 where it can, since that is the port restrictive networks leave open, and MAY listen on the UDP port's number as well.
 - It MUST process packets from TCP connections in the same order and on the same path as UDP packets: replay protection, the DDoS defences of FUDP5 and connection resolution apply unchanged, with the TCP remote address as the source.
 - It MUST NOT let a slow TCP connection block anything else. A server SHOULD queue each connection's outgoing packets, bounded, and drop when the queue is full, as a congested UDP path would.
+- It MUST bound the packets it has read from TCP and not yet processed, by not reading from the sockets while the queue is full, so that TCP slows the sender down. It MUST NOT serve one transport until it is empty before turning to the other: a busy TCP peer would hold up every UDP peer.
 - When a TCP connection closes, the peer's FUDP connection is not closed with it: it times out, or resumes if the client reconnects, as after a UDP path change.
 
 ## 5. Client Behaviour
@@ -92,6 +93,7 @@ These are why UDP stays the first choice.
 | Version | Date | Changes |
 |---|---|---|
 | 1 | 2026-09-29 | Initial specification: length-prefixed FUDP packets over TCP, addressing, server and client behaviour. Implemented in FC-JDK and FC-AJDK (`TcpBridge`) and FreerForMac (`TcpDatagramTransport`), first for CALL relays (FAPI16). |
+| 1 (rev) | 2026-12-23 | §4: received packets are queued with a bound, and TCP and UDP take turns. |
 
 ## 9. References
 

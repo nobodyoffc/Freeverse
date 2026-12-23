@@ -86,7 +86,7 @@ FUDP fills the transport gap by specifying how peers establish connections, exch
 FUDP depends on and references several other Freeverse protocol series:
 
 - **FTSP11 (Ecc256K1AesGcm256)** -- Defines the ECDH key agreement and AES-256-GCM encryption used by FUDP for all data packet encryption.
-- **FTSP13 (HKDF)** -- Defines the key derivation function used to derive session keys from the ECDH shared secret.
+- **FTSP13 (HKDF)** -- Defines the key derivation function used to derive each packet's AES key from the ECDH shared secret.
 - **FVEP** -- Defines the entity and identity concepts (FIDs, public keys) that FUDP uses for peer identification and authentication.
 
 FUDP does not define new cryptographic algorithms. It composes the primitives specified by FTSP into a transport protocol.
@@ -156,7 +156,7 @@ Implementations MUST support the following to be considered FUDP-conformant:
 
 ### 4. Mandatory Encryption
 
-Security (FUDP4) is **REQUIRED** for all connections. Plaintext data packets are not permitted on the wire. Every data packet MUST be encrypted using the session keys established during the handshake.
+Security (FUDP4) is **REQUIRED** for all connections. Plaintext data packets are not permitted on the wire. Every data packet MUST be encrypted with a key derived for that packet from the ECDH shared secret of the two peers (FUDP4). There are no session keys.
 
 ### 5. Optional Components
 

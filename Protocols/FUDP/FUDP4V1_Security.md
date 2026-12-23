@@ -121,7 +121,9 @@ Bytes N+:    Frames (concatenated frame data)
 
 ### Shared Secret Caching
 
-Computing ECDH shared secrets is computationally expensive. Implementations SHOULD cache the derived AES-256 symmetric key per peer public key to avoid redundant ECDH and HKDF computations on every packet. The cached key MUST be evicted when the connection is closed or when the peer's public key changes.
+Computing ECDH shared secrets is computationally expensive. Implementations SHOULD cache the ECDH shared secret per peer public key. Only the shared secret can be cached: the AES key is derived with the packet's IV as the HKDF salt, so it is different for every packet.
+
+The cache MUST be bounded. A secret computed for a received packet SHOULD be cached only after that packet has authenticated: anyone can put any public key in a packet, and caching those would push out the secrets of real peers.
 
 ## Handshake Security
 
@@ -145,10 +147,12 @@ Implementations MAY use stricter limits.
 The plaintext HELLO/PUBLIC_KEY exchange is vulnerable to man-in-the-middle attacks at the network level. However:
 
 - Once the first encrypted packet is sent, the ECDH shared secret binds both parties' identities cryptographically.
-- Applications that require authentication SHOULD verify the peer's public key or FID through an out-of-band mechanism (e.g., blockchain-published identity records).
+- An FID is derived from its public key. An initiator that knows the FID of the peer it wants MUST check that the key in the PUBLIC_KEY answer yields that FID, and MUST NOT encrypt to it or store it otherwise. The same goes for a key it has stored. Without this check, whoever answers the HELLO first receives everything meant for the peer.
+- An initiator that knows only an address cannot check the key. Applications SHOULD then verify the FID through an out-of-band mechanism (e.g., blockchain-published identity records).
+- A PUBLIC_KEY payload that is not a 33-byte compressed key (prefix `0x02` or `0x03`) MUST be ignored without ending the wait for the real answer.
 - The CryptoDataByte bundle in every encrypted packet carries the sender's public key (`pubkeyA`), so the receiver can verify the peer's identity on every packet. The receiver's own public key is not carried; it is implied by which private key opens the packet.
 
-An attacker who intercepts the HELLO/PUBLIC_KEY exchange and substitutes their own public key would need to maintain an active man-in-the-middle position for the entire connection, decrypting and re-encrypting every packet. Out-of-band public key verification eliminates this attack.
+An attacker who intercepts the HELLO/PUBLIC_KEY exchange and substitutes their own public key would need to maintain an active man-in-the-middle position for the entire connection, decrypting and re-encrypting every packet. Checking the key against the FID eliminates this attack.
 
 ## Session Epoch
 
@@ -174,6 +178,10 @@ When a receiver observes a change in the Session Epoch for an existing connectio
 
 FUDP implements replay protection using a per-connection sliding window combined with timestamp validation.
 
+**The check comes first.** An authentic packet can be captured and sent again by anyone, from any address, at any time. Receivers MUST therefore run this check directly after decryption and before the packet changes anything: before it creates, migrates, resets or closes a connection (FUDP1, [Path Migration](FUDP1V1_CoreTransport.md#path-migration)).
+
+**What the window belongs to.** A window is identified by the sender's FID and the Connection ID in the packet header, not by the receiver's own connection object. It MUST outlive the connection: if it is dropped when a connection closes or is rebuilt, every packet captured within the timestamp tolerance is accepted again. It MAY be dropped once unused for longer than twice the timestamp tolerance (the Java reference keeps it 10 minutes).
+
 ### Parameters
 
 |Parameter|Value|Description|
@@ -181,23 +189,22 @@ FUDP implements replay protection using a per-connection sliding window combined
 |Window Size|65,536|Number of packet numbers tracked in the sliding window|
 |Timestamp Tolerance|+/- 60 seconds (default)|Maximum clock skew allowed between peers|
 
+### Packets Without a Timestamp
+
+Senders MUST put a timestamp in every encrypted packet. Implementations before 2026-12-23 left it out of packets with only ACK frames. The age of such a packet is unknown, so a receiver:
+
+- MUST drop it if it carries anything but ACK and PADDING frames;
+- otherwise checks it against the window of its sender and Connection ID, if there is one, and MUST NOT create a window for it;
+- if there is no window, MAY process it as an ACK on an existing connection of that peer at that address, but MUST NOT create, bind, migrate, reset or close a connection because of it.
+
 ### Replay Check Algorithm
 
 The following pseudocode defines the replay check procedure. Implementations MUST implement equivalent logic.
 
-**Before calling this, the caller MUST resolve an omitted session epoch to the connection's established one.** The epoch rides in the packet plaintext only until the peer has seen it acknowledged (see [Session Epoch](#session-epoch)); after that the `HAS_EPOCH` flag is cleared to save eight bytes per packet. A packet without the flag is therefore *not* a peer declaring epoch zero — zero means "unknown or omitted" — and passing a literal zero into step 3 compares it against the epoch already stored, does not match, and reports PEER_RESTART. Every packet after the flag goes away would reset the replay window, which destroys replay protection entirely for the rest of the connection while looking like normal operation.
+**An omitted session epoch is not a change.** The epoch rides in the packet plaintext only until the peer has seen it acknowledged (see [Session Epoch](#session-epoch)); after that the `HAS_EPOCH` flag is cleared to save eight bytes per packet. A packet without the flag is therefore *not* a peer declaring epoch zero — zero means "unknown or omitted". Comparing a literal zero with the stored epoch would report PEER_RESTART, and reset the window, on every packet once the flag goes away: replay protection would be off for the rest of the connection while looking like normal operation. The window's own epoch is set once and not overwritten: see [Session Epoch](#session-epoch).
 
 ```
-// At the call site, before checkAndRecord:
-incomingEpoch = packet.sessionEpoch
-if incomingEpoch == 0 AND NOT packet.header.hasEpoch:
-    incomingEpoch = connection.sessionEpoch     // established value stands in
-```
-
-Both reference implementations do this (`Protocol.handleIncomingPacket`, marked E2). The window's own epoch is likewise set once and not overwritten: see [Session Epoch](#session-epoch).
-
-```
-function checkAndRecord(connectionId, packetNumber, timestamp, sessionEpoch):
+function checkAndRecord(senderFid, connectionId, packetNumber, timestamp, sessionEpoch):
     // Step 1: Validate timestamp
     //
     // Compute the skew without trapping or wrapping: `timestamp` is an
@@ -210,10 +217,11 @@ function checkAndRecord(connectionId, packetNumber, timestamp, sessionEpoch):
         return INVALID_TIMESTAMP
 
     // Step 2: Get or create window for this connection
-    window = getOrCreateWindow(connectionId)
+    window = getOrCreateWindow(senderFid, connectionId)
 
     // Step 3: Check for peer restart (session epoch change)
-    if window.sessionEpoch != 0 AND sessionEpoch != window.sessionEpoch:
+    // (0 = omitted: nothing to compare)
+    if sessionEpoch != 0 AND window.sessionEpoch != 0 AND sessionEpoch != window.sessionEpoch:
         window.reset()
         window.sessionEpoch = sessionEpoch
         window.record(packetNumber)
@@ -237,7 +245,7 @@ function checkAndRecord(packetNumber):
     // First packet
     if highestPacketNumber < 0:
         highestPacketNumber = packetNumber
-        mark(0)
+        mark(packetNumber)
         return OK
 
     // Packet too old (before window)
@@ -246,24 +254,23 @@ function checkAndRecord(packetNumber):
 
     // Packet within current window
     if packetNumber <= highestPacketNumber:
-        offset = highestPacketNumber - packetNumber
-        if isMarked(offset):
+        if isMarked(packetNumber):
             return DUPLICATE
-        mark(offset)
+        mark(packetNumber)
         return OK
 
-    // New highest -- slide window forward
-    shift = packetNumber - highestPacketNumber
-    if shift >= WINDOW_SIZE:
+    // New highest -- move window forward
+    if packetNumber - highestPacketNumber >= WINDOW_SIZE:
         clearAll()
     else:
-        shiftBitsRight(shift)
+        for n in highestPacketNumber + 1 .. packetNumber - 1:
+            unmark(n)
     highestPacketNumber = packetNumber
-    mark(0)
+    mark(packetNumber)
     return OK
 ```
 
-The sliding window SHOULD be implemented as a bitset of size WINDOW_SIZE. The `mark`, `isMarked`, `shiftBitsRight`, and `clearAll` operations correspond to standard bitset operations.
+The sliding window SHOULD be a circular bitmap of WINDOW_SIZE bits, in which packet number `n` has bit `n mod WINDOW_SIZE`. Moving it forward then touches only the numbers skipped. Shifting the whole bitmap instead costs WINDOW_SIZE steps on every packet that arrives in order: 74 µs a packet in the Java reference before 2026-12-23, against 0.3 µs now.
 
 ### Check Results
 
@@ -296,9 +303,9 @@ The sliding window SHOULD be implemented as a bitset of size WINDOW_SIZE. The `m
 Implementations MUST:
 
 - Clear private keys from memory when no longer needed.
-- Clear ECDH shared secrets and derived AES keys from memory when the connection is closed.
+- Clear derived AES keys after use, and not keep ECDH shared secrets longer than the bounded cache needs them.
 - Never log or persist private key material.
-- Never log or persist ECDH shared secrets or derived session keys.
+- Never log or persist ECDH shared secrets or derived AES keys.
 
 Implementations SHOULD use secure memory allocation (e.g., non-swappable pages) for private key material where the platform supports it.
 
@@ -326,7 +333,7 @@ The session epoch mechanism detects peer restarts to prevent stale connection st
 
 ### 5. No Key Rotation
 
-FUDP v1 does not support mid-connection key rotation. Long-lived connections use the same derived AES key throughout the connection lifetime. If key rotation is required, the connection must be closed and re-established.
+FUDP v1 has no key rotation. Every packet has its own AES key, but all of them derive from the one ECDH shared secret of the two identity keys, which does not change between connections either. Only new identity keys change it.
 
 ### 6. Amplification Attack Mitigation
 
@@ -334,8 +341,11 @@ The PUBLIC_KEY response rate limit (3 responses per 2-second window per source a
 
 ### 7. Denial of Service
 
-An attacker can send a high volume of packets with invalid encryption to force a node to perform ECDH computations. Shared secret caching mitigates this for known peers. For unknown peers, the HELLO/PUBLIC_KEY exchange occurs before any ECDH computation, and the rate limiting on PUBLIC_KEY responses bounds the resource expenditure. Additional DDoS defense mechanisms are specified in FUDP5.
-The reference implementation further applies a per-source decrypt-failure rate limiter, temporarily dropping packets from abusive sources before decryption to cap CPU burn during attack bursts. Only packets that fail authentication count. A packet that decrypts correctly but whose frames cannot be parsed comes from a genuine peer, typically one using a frame type the receiver does not know; counting it let a legitimate peer shut its own connection off, since after five in a row the limiter dropped everything from that address. Such a packet MUST instead be dropped alone, and it resets the source's failure count like any other successful decrypt.
+An attacker can send a high volume of packets with invalid encryption to force a node to perform ECDH computations. Shared secret caching mitigates this for known peers. For unknown senders nothing does by itself: a DATA packet needs no HELLO before it, so each one from a new public key costs an ECDH computation. Additional DDoS defense mechanisms are specified in FUDP5.
+The reference implementation therefore applies a per-source decrypt-failure rate limiter, temporarily dropping packets from abusive sources before decryption to cap CPU burn during attack bursts. Only packets that fail authentication count.
+
+The limiter MUST NOT apply to packets that carry the public key of a peer whose shared secret is cached, neither to drop them nor to count them. They cost no ECDH, and a source address can be spoofed or shared: when the limiter covered them, 20 junk packets a second sent in the name of a peer's address delayed that peer, and 100 a second blocked it.
+ A packet that decrypts correctly but whose frames cannot be parsed comes from a genuine peer, typically one using a frame type the receiver does not know; counting it let a legitimate peer shut its own connection off, since after five in a row the limiter dropped everything from that address. Such a packet MUST instead be dropped alone, and it resets the source's failure count like any other successful decrypt.
 
 ## Related Protocols
 
@@ -355,6 +365,7 @@ The reference implementation further applies a per-source decrypt-failure rate l
 |1|2026-03-28|Initial draft.|
 |1 (rev)|2026-09-22|[Encryption Procedure](#encryption-procedure) receiver step 3 and [Denial of Service](#7-denial-of-service): a packet that authenticates but cannot be parsed is dropped alone and MUST NOT count toward the decrypt-failure limiter, which previously let an unknown frame type from a genuine peer black-hole that peer's address.|
 |1 (rev)|2026-09-18|Corrections from a cross-implementation audit (Swift/FC-Mac against FC-JDK and FC-AJDK), in each case resolved against the reference implementations rather than in their favour: (1) [Replay Protection](#handling-of-results) — INVALID_TIMESTAMP MUST NOT close the connection. Both references sent a CONNECTION_CLOSE, which turns a single captured packet into an unlimited remote connection-reset primitive, since the attacker chooses when to replay it and the tolerance elapses on its own. The previous text framed the choice as timestamp-policy disclosure, which it is not. (2) [Replay Protection](#handling-of-results) — DUPLICATE MUST NOT be answered, upgraded from SHOULD NOT, with the reason recorded: packet numbers are never reused (FUDP3 §4.3), so a repeated number is never a retransmission needing an ACK, and answering one lets a peer replaying a single old packet stall the ACK generator's retention pruning indefinitely. Both references answered duplicates. (3) [Replay Check Algorithm](#replay-check-algorithm) — documented the epoch fallback the pseudocode omitted: a packet whose HAS_EPOCH flag is clear means the established epoch, not zero, and implementing the pseudocode literally resets the replay window on every packet once the peer stops sending its epoch, silently disabling replay protection. Both references have this fallback; no revision of this document had described it. (4) [Session Epoch](#session-epoch) — stated that the epoch is random and MUST NOT be ordered or overwritten, and that a handled restart clears both the stored peer epoch and `epochConfirmed`.|
+|1 (rev)|2026-12-23|From a code and protocol review. (1) [Replay Protection](#replay-protection): the check MUST come before the packet has any effect; the window is identified by sender and Connection ID and outlives the connection; ACK-only packets without a timestamp are restricted, and senders MUST now stamp every packet; an omitted epoch is handled inside the check; the window is a circular bitmap. (2) [Handshake](#security-properties-of-the-handshake): a discovered key MUST match the FID. (3) [Denial of Service](#7-denial-of-service): the decrypt-failure limiter MUST NOT affect peers whose secret is cached. (4) [Shared Secret Caching](#shared-secret-caching) and key rotation: the AES key differs per packet, so only the ECDH secret can be cached.|
 
 ## Reference Implementation
 

@@ -30,8 +30,15 @@ public class MessageHandler {
     }
 
     private volatile NodeEventListener eventListener;
-    private final Map<Long, CompletableFuture<ResponseMessage>> pendingRequests;
-    private final Map<Long, CompletableFuture<PongMessage>> pendingPongs;
+    /**
+     * Something of ours a peer has to answer. The answer counts only if it comes
+     * from that peer: message IDs are visible to every peer we talk to and easy to
+     * predict, so another peer could otherwise answer in its place.
+     */
+    private record Pending<T>(String peerId, long connectionId, CompletableFuture<T> future) {}
+
+    private final Map<Long, Pending<ResponseMessage>> pendingRequests;
+    private final Map<Long, Pending<PongMessage>> pendingPongs;
     private final Consumer<MeterRecord> meterSink;
     private MessageSender messageSender;
 
@@ -41,6 +48,18 @@ public class MessageHandler {
         this.pendingPongs = new ConcurrentHashMap<>();
         this.messageSender = messageSender;
         this.meterSink = meterSink;
+    }
+
+    /** Remove and return the future {@code peerId} is to complete; null if there is none. */
+    private static <T> CompletableFuture<T> take(Map<Long, Pending<T>> map, long messageId, String peerId) {
+        Pending<T> pending = map.get(messageId);
+        if (pending == null) return null;
+        if (!pending.peerId().equals(peerId)) {
+            log.warn("[MessageHandler] {} answered message {}, which was sent to {}; ignored",
+                    peerId, messageId, pending.peerId());
+            return null;
+        }
+        return map.remove(messageId, pending) ? pending.future() : null;
     }
 
     /**
@@ -171,7 +190,7 @@ public class MessageHandler {
      */
     private void handleResponse(String peerId, ResponseMessage response) {
         long responseId = response.getMessageId();
-        CompletableFuture<ResponseMessage> future = pendingRequests.remove(responseId);
+        CompletableFuture<ResponseMessage> future = take(pendingRequests, responseId, peerId);
         if (future != null) {
             log.debug("[MessageHandler] Response matched pending request (peer={}, messageId={}, status={}, dataLen={})",
                     peerId, responseId, response.getStatusCode(),
@@ -199,7 +218,7 @@ public class MessageHandler {
         log.error("Error received from peer {}: code={}, message={}",
             peerId, errorCode, errorMessage);
 
-        CompletableFuture<ResponseMessage> future = pendingRequests.remove(error.getMessageId());
+        CompletableFuture<ResponseMessage> future = take(pendingRequests, error.getMessageId(), peerId);
         if (future != null) {
             RuntimeException exception = new PeerErrorException(errorCode,
                 String.format("Error %d: %s", errorCode, errorMessage)
@@ -232,7 +251,7 @@ public class MessageHandler {
             }
         }
 
-        CompletableFuture<PongMessage> future = pendingPongs.remove(pong.getMessageId());
+        CompletableFuture<PongMessage> future = take(pendingPongs, pong.getMessageId(), peerId);
         if (future != null && !future.isDone()) {
             future.complete(pong);
         }
@@ -240,16 +259,35 @@ public class MessageHandler {
 
     /**
      * Register a pending request.
+     *
+     * @param peerId       FID of the peer asked; only its answer counts
+     * @param connectionId the connection it is sent on
      */
-    public void registerPendingRequest(long messageId, CompletableFuture<ResponseMessage> future) {
-        pendingRequests.put(messageId, future);
+    public void registerPendingRequest(long messageId, String peerId, long connectionId,
+                                       CompletableFuture<ResponseMessage> future) {
+        pendingRequests.put(messageId, new Pending<>(peerId, connectionId, future));
         log.debug("[MessageHandler] Registered pending request (messageId={}, totalPending={})",
                 messageId, pendingRequests.size());
     }
 
-    /** @return true if a request with this message ID is still waiting for its response */
-    public boolean hasPendingRequest(long messageId) {
-        return pendingRequests.containsKey(messageId);
+    /** @return true if a request with this message ID is still waiting for this peer's response */
+    public boolean hasPendingRequest(long messageId, String peerId) {
+        Pending<ResponseMessage> pending = pendingRequests.get(messageId);
+        return pending != null && pending.peerId().equals(peerId);
+    }
+
+    /** The connection is gone: fail the requests and pings sent on it, which nobody will answer. */
+    public void failPending(long connectionId, Exception cause) {
+        failPending(pendingRequests, connectionId, cause);
+        failPending(pendingPongs, connectionId, cause);
+    }
+
+    private static <T> void failPending(Map<Long, Pending<T>> map, long connectionId, Exception cause) {
+        map.forEach((messageId, pending) -> {
+            if (pending.connectionId() == connectionId && map.remove(messageId, pending)) {
+                pending.future().completeExceptionally(cause);
+            }
+        });
     }
 
     /**
@@ -269,11 +307,11 @@ public class MessageHandler {
     }
 
     /**
-     * Await a pong matching the given messageId.
+     * Await this peer's pong matching the given messageId.
      */
-    public CompletableFuture<PongMessage> awaitPong(long messageId) {
+    public CompletableFuture<PongMessage> awaitPong(long messageId, String peerId, long connectionId) {
         CompletableFuture<PongMessage> future = new CompletableFuture<>();
-        pendingPongs.put(messageId, future);
+        pendingPongs.put(messageId, new Pending<>(peerId, connectionId, future));
         return future;
     }
 
@@ -281,9 +319,9 @@ public class MessageHandler {
      * Cancel waiting for a pong.
      */
     public void cancelPong(long messageId) {
-        CompletableFuture<PongMessage> f = pendingPongs.remove(messageId);
-        if (f != null) {
-            f.cancel(true);
+        Pending<PongMessage> pending = pendingPongs.remove(messageId);
+        if (pending != null) {
+            pending.future().cancel(true);
         }
     }
 

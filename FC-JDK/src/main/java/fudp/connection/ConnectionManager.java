@@ -39,7 +39,11 @@ public class ConnectionManager {
     // source-address changes (NAT rebind), so the same wire connection keeps
     // its packet-number space, streams and replay window instead of being
     // mistaken for a brand-new connection.
-    private final ConcurrentHashMap<Long, Long> remoteConnIdToLocal = new ConcurrentHashMap<>();
+    // Keyed with the peer: the ID is chosen by the peer and visible on the wire,
+    // so another peer could copy it and take over the entry.
+    private record RemoteKey(String peerId, long remoteConnId) {}
+
+    private final ConcurrentHashMap<RemoteKey, Long> remoteConnIdToLocal = new ConcurrentHashMap<>();
 
     // Configurable max connections per FID
     private int maxConnectionsPerFid = DEFAULT_MAX_CONNECTIONS_PER_FID;
@@ -76,7 +80,8 @@ public class ConnectionManager {
      * <ul>
      *   <li>If this peerId already has a connection at this exact address, return it.</li>
      *   <li>If this peerId connects from a NEW address, create a new connection (multi-endpoint).</li>
-     *   <li>If a DIFFERENT peerId was at this address, clean up the old one first.</li>
+     *   <li>If a DIFFERENT peerId was at this address, the new one takes the address over;
+     *       the old connection stays until it idles out (a source address can be spoofed).</li>
      *   <li>If the per-FID connection limit is reached, evict the oldest idle connection.</li>
      * </ul>
      *
@@ -94,11 +99,12 @@ public class ConnectionManager {
                     // Same peer, same address — reuse existing connection
                     return existingConn;
                 } else {
-                    // Different peer at the same address (e.g., node restarted with new key)
-                    // Clean up the old connection
-                    log.info("Address {} changed owner from {} to {}, removing old connection",
+                    // Different peer at the same address (e.g., node restarted with new key).
+                    // Its own packets still find the old connection by connection ID, so
+                    // leave it to the idle timeout: removing it let any peer that spoofs
+                    // the address end someone else's connection.
+                    log.info("Address {} changed owner from {} to {}",
                             address, existingConn.getPeerId(), peerId);
-                    removeConnection(existingConnId);
                 }
             } else {
                 // Stale entry in addressToConnId — clean up
@@ -152,8 +158,8 @@ public class ConnectionManager {
      * Look up the local connection a peer's packet belongs to, by the REMOTE
      * connectionId stamped in the packet header.
      */
-    public PeerConnection getByRemoteConnId(long remoteConnId) {
-        Long local = remoteConnIdToLocal.get(remoteConnId);
+    public PeerConnection getByRemoteConnId(String peerId, long remoteConnId) {
+        Long local = remoteConnIdToLocal.get(new RemoteKey(peerId, remoteConnId));
         return local != null ? connectionsByConnId.get(local) : null;
     }
 
@@ -162,12 +168,12 @@ public class ConnectionManager {
      * the first packet carrying it).
      */
     public void bindRemoteConnId(long remoteConnId, PeerConnection conn) {
-        remoteConnIdToLocal.put(remoteConnId, conn.getConnectionId());
+        remoteConnIdToLocal.put(new RemoteKey(conn.getPeerId(), remoteConnId), conn.getConnectionId());
         conn.setRemoteConnectionId(remoteConnId);
     }
 
     public void unbindRemoteConnId(long remoteConnId, PeerConnection conn) {
-        remoteConnIdToLocal.remove(remoteConnId, conn.getConnectionId());
+        remoteConnIdToLocal.remove(new RemoteKey(conn.getPeerId(), remoteConnId), conn.getConnectionId());
     }
 
     /**
@@ -254,10 +260,7 @@ public class ConnectionManager {
     public void removeConnection(long connectionId) {
         PeerConnection conn = connectionsByConnId.remove(connectionId);
         if (conn != null) {
-            addressToConnId.remove(conn.getPeerAddress());
-            if (conn.getRemoteConnectionId() != 0) {
-                remoteConnIdToLocal.remove(conn.getRemoteConnectionId(), connectionId);
-            }
+            unindex(conn);
 
             // Remove from the per-peer map
             ConcurrentHashMap<Long, PeerConnection> peerConns =
@@ -271,6 +274,14 @@ public class ConnectionManager {
             }
 
             log.debug("Removed connection {} for peer {}", connectionId, conn.getPeerId());
+        }
+    }
+
+    /** Drop the address and remote-ID entries, unless a newer connection has taken them over. */
+    private void unindex(PeerConnection conn) {
+        addressToConnId.remove(conn.getPeerAddress(), conn.getConnectionId());
+        if (conn.getRemoteConnectionId() != 0) {
+            unbindRemoteConnId(conn.getRemoteConnectionId(), conn);
         }
     }
 
@@ -288,7 +299,7 @@ public class ConnectionManager {
         List<PeerConnection> removed = new ArrayList<>(peerConns.values());
         for (PeerConnection conn : removed) {
             connectionsByConnId.remove(conn.getConnectionId());
-            addressToConnId.remove(conn.getPeerAddress());
+            unindex(conn);
         }
 
         log.debug("Removed all {} connections for peer {}", removed.size(), peerId);
@@ -342,6 +353,7 @@ public class ConnectionManager {
         connectionsByPeerId.clear();
         connectionsByConnId.clear();
         addressToConnId.clear();
+        remoteConnIdToLocal.clear();
     }
 
     /**
