@@ -173,3 +173,13 @@ More categories can be added as needed.
 |SN|Name|Category|Description|
 |---|---|---|---|
 |0|FBP|Foundation|This document. Defines the general rules of FBP.|
+|1|[Block](FBP1V1_Block.md)|Foundation|Block and header format, validation rules, and UTXO set order.|
+|2|[Transaction](FBP2V1_Transaction.md)|Transaction|Transaction format, limits, lock times, and `OP_RETURN` rules.|
+|3|[Script](FBP3V1_Script.md)|Transaction|Script execution, Schnorr signatures, and signature hash.|
+|4|[ProofOfWork](FBP4V1_ProofOfWork.md)|Mining|Compact target, proof of work, and difficulty adjustment.|
+|5|[BlockReward](FBP5V1_BlockReward.md)|Mining|Miner subsidy, public fund, and coinbase maturity.|
+|6|[ChainParameters](FBP6V1_ChainParameters.md)|Foundation|Genesis blocks, activation heights, and address prefixes per network.|
+|7|[ChainSelection](FBP7V1_ChainSelection.md)|Foundation|Choice of the active chain, parking, and finalization.|
+|8|[Network](FBP8V1_Network.md)|Network|Peer-to-peer messages, synchronization, and limits.|
+|9|[MempoolPolicy](FBP9V1_MempoolPolicy.md)|Network|Relay and mining policy. Not consensus.|
+|10|[ExtraCoinbaseMaturity](FBP10V1_ExtraCoinbaseMaturity.md)|Mining|Scheduled soft fork: maturity for all coinbase outputs.|
