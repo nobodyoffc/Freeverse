@@ -1,0 +1,228 @@
+# FIMP6V1_Game
+
+|Field|Content|
+|---|---|
+|Title|Game|
+|Type|FIMP|
+|SN|6|
+|Ver|1|
+|Status|Draft|
+|Author|C_armX|
+|Created|2026-12-25|
+|Updated|2026-12-25|
+|PID||
+
+## Contents
+
+- [Abstract](#abstract)
+- [1. Overview](#1-overview)
+- [2. The GAME Content Type](#2-the-game-content-type)
+  - [2.1. Envelope](#21-envelope)
+  - [2.2. Content](#22-content)
+  - [2.3. Operations](#23-operations)
+  - [2.4. Strict Reading](#24-strict-reading)
+  - [2.5. Unknown Games and Versions](#25-unknown-games-and-versions)
+- [3. Order and Time](#3-order-and-time)
+- [4. The Life of a Game](#4-the-life-of-a-game)
+  - [4.1. Starting](#41-starting)
+  - [4.2. Moves](#42-moves)
+  - [4.3. The Clock](#43-the-clock)
+  - [4.4. Ending](#44-ending)
+  - [4.5. Support](#45-support)
+  - [4.6. Rematch](#46-rematch)
+- [5. Gomoku](#5-gomoku)
+- [6. DOCK Use](#6-dock-use)
+- [7. Client Behaviour](#7-client-behaviour)
+- [8. Test Vectors](#8-test-vectors)
+- [9. Security Considerations](#9-security-considerations)
+- [10. Versioning](#10-versioning)
+- [11. Related Protocols](#11-related-protocols)
+
+---
+
+## Abstract
+
+FIMP6V1 defines small turn-based games played in a Square (FIMP3). Two members play; every other member can watch, chat and show support for a side. A game is a series of signed FIMP messages of the content type `GAME`, stored on the Square's DOCK. There is no game server and no transaction: each client replays the same messages in the DOCK's order and reaches the same state. Version 1 defines one game, Gomoku.
+
+## 1. Overview
+
+- **Public.** Games belong to Squares only, whose messages are signed but not encrypted. Anyone who holds a game's messages can verify it.
+- **Replayed, not reported.** No message says who won. A client takes a Square's `GAME` messages, orders them (§3) and applies the rules of §4 and §5. A message that breaks a rule is ignored.
+- **Ordered by the DOCK.** "First", "late" and "in time" are decided by when the Square's DOCK stored a message, never by the sender's `timestamp`.
+- **Nothing at stake.** The protocol has no bets, points, prizes or rankings. Its trust in the DOCK's clock (§9) is acceptable only because of that.
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in RFC 2119.
+
+## 2. The GAME Content Type
+
+### 2.1. Envelope
+
+`GAME` is ContentType ordinal **22**, appended after `CALL` (FIMP0). A `GAME` message is an ordinary Square message (FIMP3 §4.1): `type = SQUARE`, `targetId` is the `squareId`, the body is not sealed, and the author signs the envelope. It MUST NOT be sent with any other `type`.
+
+- Before a `GAME` message is applied it MUST pass the receive checks of FIMP0V3 §Message Signing and the membership check of FIMP3 §8.2. **Sender** below means the verified sender.
+- `EDIT` and `DELETE` never apply to a `GAME` message. It gets no `RECEIPT`.
+- `GAME` messages are not chat rows. A client shows one card per game and updates it in place.
+- A client that does not know ordinal 22 SHOULD drop such a message quietly rather than show its JSON.
+
+### 2.2. Content
+
+`content` is a JSON object. Every `GAME` message has these fields:
+
+|Field|Type|Meaning|
+|---|---|---|
+|`game`|string|The game. Version 1 defines `"gomoku"`.|
+|`v`|integer|Version of that game's rules: `1`.|
+|`op`|string|The operation, §2.3.|
+|`gameId`|string|`<challenger FID>.<16 lowercase hex digits>`; the digits are 8 random bytes.|
+
+### 2.3. Operations
+
+|`op`|Sent by|Extra fields|Meaning|
+|---|---|---|---|
+|`CHALLENGE`|any member|`clock`: `LIVE` or `SLOW`; `to`?: a FID; `black`?: `ACCEPTER` (default) or `CHALLENGER`|Opens a game. With `to`, only that FID can accept. `black` says who plays black.|
+|`CANCEL`|the challenger|--|Withdraws a challenge nobody has accepted.|
+|`ACCEPT`|another member|--|Starts the game.|
+|`MOVE`|the player to move|`moves`: string|The **whole** move list, ending with the new move.|
+|`RESIGN`|either player|--|The other player wins.|
+|`CLAIM`|the player waiting|`n`: integer, the number of moves played so far|Wins because the other player ran out of time.|
+|`SUPPORT`|a member who is not playing|`side`: `BLACK` or `WHITE`|Shows support for a side.|
+
+For example:
+
+```json
+{"game":"gomoku","v":1,"op":"MOVE","gameId":"FEk41Kqjar45fLDriztUDTUkdki7mmcjWK.00000000000000a1","moves":"hhihhi"}
+```
+
+Each `MOVE` carries the whole list so that a lost or late message is repaired by the next one.
+
+### 2.4. Strict Reading
+
+Every client MUST accept and refuse exactly the same content, or a hostile member could show different games to different clients. JSON libraries disagree about input that is slightly wrong, so a receiver MUST ignore a message whose content:
+
+1. is longer than 2048 bytes of UTF-8, or is not valid JSON;
+2. does not begin with `{` and end with `}`, with nothing outside them;
+3. holds a control character (below `0x20`) or a backslash anywhere, so the only whitespace between tokens is the space;
+4. has a trailing comma;
+5. uses the same field name twice anywhere, even in different objects;
+6. is nested more than 8 levels deep, counting the outer object;
+7. holds a number that is not a whole number from 0, written without a leading zero, sign, fraction or exponent, in at most 15 digits;
+8. lacks a field of §2.2, or has a `gameId` that does not match `[1-9A-HJ-NP-Za-km-z]{1,64}\.[0-9a-f]{16}`;
+9. has an `op` not listed in §2.3.
+
+For a known `game` and `v`, it MUST also ignore a message:
+
+10. in which any field of §2.3 has the wrong type, even one its `op` does not use;
+11. that lacks a required field of its `op`, or gives one of its `op`'s fields a value not listed;
+12. that is a `CHALLENGE` whose `to` is the challenger;
+13. that is a `MOVE` whose `moves` is not a legal list for the game (§5), or a `CLAIM` whose `n` is more than the game's longest list.
+
+A field that is JSON `null` counts as absent, and so does an empty `to`. Unknown fields are ignored.
+
+### 2.5. Unknown Games and Versions
+
+A `CHALLENGE` that passes rules 1-9 but names a `game` or `v` the client does not know SHOULD be shown as a card saying that a newer client is needed. Other messages of such a game are ignored.
+
+A later game, or a later version of one, MUST therefore keep the fields of §2.2, the operation name `CHALLENGE` and the reading rules 1-9.
+
+## 3. Order and Time
+
+FAPI13 DOCK stamps each item with a `createTime` when it stores it, including an item forwarded from another DOCK. The items of one Square are ordered by **`(createTime, id)`**, ascending, where `id` is the `DockItem.id`. "First", "before", "after" and "time" in this document refer to that order and to `createTime`.
+
+- A `GAME` message MUST count only when fetched from the Square's own DOCK (`home`, FIMP3 §2). A copy that arrives any other way MUST be dropped **before** its `(senderId, id)` is remembered for de-duplication, or the real one would be dropped as a replay.
+- If a message is stored more than once, its earliest item counts.
+- `createTime` is kept with the message as a local field. It is not part of the envelope.
+- The `dock.put` response carries no `createTime`. A sender learns the time of its own message by fetching it back, so it MUST NOT skip its own `GAME` messages when fetching, and SHOULD show a move as "sending" until then.
+
+## 4. The Life of a Game
+
+### 4.1. Starting
+
+1. A `CHALLENGE` MUST be ignored unless its `gameId` begins with its sender's FID, and if that `gameId` is already used.
+2. A challenge lapses when it has not been accepted within **10 minutes** (`LIVE`) or **24 hours** (`SLOW`) of its own time.
+3. A FID has one open challenge in a Square. A newer `CHALLENGE` from it, even for a game the client does not know, replaces the open one. Games already started are not affected.
+4. The first valid `ACCEPT` or `CANCEL` decides. The challenger cannot accept, and with `to` nobody but that FID can.
+5. On `ACCEPT`, black is the accepter, or the challenger if `black` was `CHALLENGER`.
+
+### 4.2. Moves
+
+1. A `MOVE` counts only while the game is being played, and only from the player whose turn its **last** move is.
+2. Its list MUST begin with every move already accepted and be longer. The first valid message for a move number stands.
+3. **A move counts only once the player who made it has signed it.** A list that adds exactly one move is accepted. A list that is further ahead is *held*: it is accepted when the other player has signed the same list without its last move, whichever of the two arrives first. Otherwise a player could sign a list with moves invented for the opponent.
+4. After each `MOVE`, a client accepts every held list that can now be accepted, the shortest first. The time of a position is the time of the item that completed it.
+5. A client MUST hold the **8** newest lists of each player that are still ahead of the position, and drop older ones.
+
+The last `MOVE` of each player together prove every move of the game, even after earlier items have expired. `CHALLENGE` and `ACCEPT` are still needed to know who played.
+
+### 4.3. The Clock
+
+1. A player has **2 minutes** (`LIVE`) or **24 hours** (`SLOW`) for each move, counted from the time of the previous position, or of the `ACCEPT` for the first move.
+2. Running out of time does not end a game by itself. A late move counts if it is stored before a valid `CLAIM`.
+3. A `CLAIM` is valid if its sender is the player who is waiting, its `n` equals the number of moves accepted so far, and it is stored after the time ran out. Any other claim is ignored.
+4. A game with no accepted move, resignation or claim for **7 days** is abandoned and has no winner. Later messages for it are ignored.
+
+A client cannot read the DOCK's clock directly. It SHOULD estimate it from the items it fetches -- each was stored before it arrived, and the client's own were stored after it sent them -- and SHOULD offer to claim only some seconds after the deadline by that estimate.
+
+### 4.4. Ending
+
+A game ends by the first of: a win or a draw on the board, which each client works out for itself; a `RESIGN` from either player; a valid `CLAIM`. Nothing after that changes the game, its supporters included.
+
+### 4.5. Support
+
+1. Any member except the two players MAY support a side, from the `ACCEPT` until the game ends.
+2. A supporter's latest choice counts, and each FID counts once. CD, weight and reputation make no difference.
+3. Support earns nothing. Clients MUST NOT attach a reward or a ranking to it.
+
+### 4.6. Rematch
+
+A rematch is a new `CHALLENGE`, with a new `gameId`, `to` set to the opponent, and `black` set so that the loser plays black. After a draw the colours swap.
+
+## 5. Gomoku
+
+`game = "gomoku"`, `v = 1`.
+
+- The board is 15 × 15. Black moves first, and the players take turns.
+- `moves` has two letters per move, column then row, each `a` to `o`. `"hhihhi"` is three moves. The longest list is 225 moves, 450 bytes.
+- **Five or more** stones of one colour in an unbroken line -- across, down or diagonal -- win. There are no forbidden moves.
+- The **winning line**, which clients highlight, is every stone of that unbroken line, listed from its leftmost point, or from its top point when it runs down a column. If the last move completes more than one line, the first in this order is taken: across, down a column, diagonal with column and row both rising, diagonal with the column rising and the row falling. Column `a` is leftmost and row `a` is at the top.
+- A full board without a win is a draw.
+- A list is **legal** if it has at least one move, every point is on the board and used once, and nobody had won before its last move.
+
+## 6. DOCK Use
+
+`GAME` messages are posted and fetched as FIMP3 §6 defines: `recipients = [<squareId>]`, `dataType = "IM"`, on the Square's advertised DOCK. Each operation is one paid `dock.put` of under 1 KB, paid by its sender.
+
+A `SLOW` game can outlast the default storage of 7 days, and without its `CHALLENGE` and `ACCEPT` it cannot be shown. For those two messages of a `SLOW` game, a client SHOULD ask for 30 days (`maxDays`) if the DOCK allows it.
+
+## 7. Client Behaviour
+
+- **Notifications.** A client SHOULD notify members only of a new `CHALLENGE`, and the two players when it becomes their turn.
+- **Published keys.** A client SHOULD NOT offer play or support to an FID whose private key is public, since anyone can sign as it.
+- **Older clients** drop `GAME` silently. While they are common, a client MAY post, with each `CHALLENGE`, a `TEXT` whose `threadId` is the `gameId`, asking readers to update. A client that knows `GAME` hides a `TEXT` whose `threadId` is a valid `gameId`.
+
+## 8. Test Vectors
+
+`gameVectors.json` holds 80 cases, each a set of items and the games they must give: wins in every direction, six in a row, a full board, two accepts, conflicting moves, gaps, replays, late moves, early claims, changed support, a forged `gameId` and malformed content. FC-AJDK (Java) and FCDomain (Swift) both check it. An implementation MUST reproduce every case.
+
+## 9. Security Considerations
+
+1. **Forged moves.** Every move is signed by the player who made it (§4.2), and nobody can open a game in another FID's name (§4.1).
+2. **The DOCK operator** can delay, drop or reorder messages, or misstate `createTime`, and so decide who accepted first or who ran out of time. It cannot forge a move. Applications MUST NOT attach value to a result on the strength of this protocol alone.
+3. **Diverging clients.** Two clients that read content differently would show different games. §2.4 exists to prevent that; an implementation MUST NOT relax it.
+4. **Replay.** Anyone can store a signed message again. Only its earliest item counts (§3).
+5. **Flooding.** Storing a message costs its sender, non-members' messages are discarded, content is limited to 2048 bytes, and held lists are limited to 8 for each player.
+6. **Collusion.** One person may own both players' FIDs. The protocol cannot detect it, which is another reason for having no reward.
+7. **Privacy.** A game is public, like everything in a Square: who plays whom, when, and who supports whom.
+
+## 10. Versioning
+
+|Version|Date|Changes|
+|---|---|---|
+|1|2026-12-25|Initial specification: the `GAME` content type, order and time, challenges, moves, the clock, support, and Gomoku.|
+
+A new game is added by defining a new `game` value, and a change to a game's rules by raising its `v`. Neither changes the version of this protocol, as long as §2.5 is kept.
+
+## 11. Related Protocols
+
+- **FIMP0V3**: the envelope, the `GAME` ordinal, message signing and receive checks ([FIMP0V3_FIMP](FIMP0V3_FIMP.md)).
+- **FIMP3V3**: Squares, their membership check and DOCK ([FIMP3V3_Square](FIMP3V3_Square.md)).
+- **FAPI13V1 (DOCK)**: storage, forwarding and `createTime`.

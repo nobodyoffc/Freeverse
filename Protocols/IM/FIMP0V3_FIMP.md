@@ -34,12 +34,12 @@
 |Status|Draft|
 |Author|C_armX|
 |Created|2026-05-08|
-|Updated|2026-10-09|
+|Updated|2026-12-25|
 |PID|869c8b1e8c0c82fe4cc1ddf743f9dcd068ab03407ed6d915ca9fba1352c4352b|
 
 ## Abstract
 
-FIMP (Freeverse Instant Messaging Protocol) defines a decentralized instant messaging framework for the Freeverse ecosystem. FIMP runs over FUDP encrypted transport and FAPI application services (DOCK for store-and-forward, DISK for large attachments, BASE for on-chain entity lookup). It defines a single message envelope -- `ImMessage` -- that is shared by four messaging modes: **P2P** (direct one-to-one), **Room** (locally-defined group), **Square** (open on-chain group), and **Team** (closed on-chain group run by an owner and managers). Each mode has its own membership semantics, encryption rules, and DOCK addressing conventions, all specified in companion documents (FIMP1-4). Voice calls and meetings over these modes are specified in FIMP5.
+FIMP (Freeverse Instant Messaging Protocol) defines a decentralized instant messaging framework for the Freeverse ecosystem. FIMP runs over FUDP encrypted transport and FAPI application services (DOCK for store-and-forward, DISK for large attachments, BASE for on-chain entity lookup). It defines a single message envelope -- `ImMessage` -- that is shared by four messaging modes: **P2P** (direct one-to-one), **Room** (locally-defined group), **Square** (open on-chain group), and **Team** (closed on-chain group run by an owner and managers). Each mode has its own membership semantics, encryption rules, and DOCK addressing conventions, all specified in companion documents (FIMP1-4). Voice calls and meetings over these modes are specified in FIMP5, and games played in a Square in FIMP6.
 
 This document (FIMP0) defines the foundational rules shared by all FIMP modes: the wire envelope, message signing, content-type registry, request-type registry, encryption layering, delivery channels, and identifier conventions.
 
@@ -498,8 +498,9 @@ Descriptions below refer to the `content` and `data` sections of `body` (§[The 
 |19|`ROOM_DISBAND`|Room disband notification (Room mode only). `content` is the `roomId`. Sent by the room owner. See FIMP2.|
 |20|`ROOM_REMOVED`|Room member-removal notification (Room mode only). `content` is the `roomId`; sent by the room owner to a removed member. See FIMP2.|
 |21|`CALL`|Voice call and meeting signalling. `content` is JSON with an `op` (`INVITE`, `ACCEPT`, `REJECT`, `CANCEL`, `HANGUP` in P2P; `MEETING_START`, `MEETING_END` in Room and Team; `MEETING_INVITE` and its `MEETING_END` in P2P). Not a chat row, except a meeting's card and a client's local call records. See FIMP5.|
+|22|`GAME`|A move or other act in a game (Square mode only). `content` is JSON with `game`, `v`, `op` and `gameId`. Not a chat row: a client shows one card per game. See FIMP6.|
 
-> **Note:** ordinals 18-20 were appended after the initial Draft. They are Room-mode control signals; other modes MUST NOT emit them. Ordinal 21 was appended on 2026-09-23 for FIMP5; a client that does not know it SHOULD drop such a message quietly rather than show its content.
+> **Note:** ordinals 18-20 were appended after the initial Draft. They are Room-mode control signals; other modes MUST NOT emit them. Ordinal 21 was appended on 2026-09-23 for FIMP5, and ordinal 22 on 2026-12-25 for FIMP6; a client that does not know one of them SHOULD drop such a message quietly rather than show its content.
 
 ### RequestType
 
@@ -841,7 +842,7 @@ As for version 2, both clients change together; there is no interoperation windo
 
 ### Additions within version 3
 
-These were added after version 3 was first published. None changes the wire, so none requires a new version number (General Rule 10): each gives meaning to a field or ContentType that version 3 already carries, or to the text of a message.
+These were added after version 3 was first published. None changes the wire, so none requires a new version number (General Rule 10): each gives meaning to a field or ContentType that version 3 already carries, or to the text of a message, or appends a ContentType.
 
 |#|Addition|Section|
 |---|---|---|
@@ -852,6 +853,7 @@ These were added after version 3 was first published. None changes the wire, so 
 |5|Mentions are `@CID` or `@FID` text, found by fixed token rules.|[Message Conventions §3](#3-mentions)|
 |6|Team and Room announcements are `[ANNOUNCEMENT]` texts from the group's owner or managers.|[Message Conventions §4](#4-announcements)|
 |7|The existing `[TEAM_INVITE]` and `[TEAM_TRANSFER]` P2P notices are documented.|[Message Conventions §5](#5-team-notices)|
+|8|ContentType `GAME`, ordinal 22, for games in a Square.|[ContentType](#contenttype), FIMP6|
 
 Clients that predate these additions interoperate with clients that implement them; what they lose is shown in each section.
 
@@ -912,3 +914,4 @@ Every FIMP mode document (FIMP1 onward) follows this section layout:
 |3|3|[Square](FIMP3V3_Square.md)|Open on-chain group|
 |4|3|[Team](FIMP4V3_Team.md)|Closed on-chain group with owner and managers|
 |5|1|[Call](FIMP5V1_Call.md)|Voice calls and meetings over the modes above|
+|6|1|[Game](FIMP6V1_Game.md)|Turn-based games played in a Square|

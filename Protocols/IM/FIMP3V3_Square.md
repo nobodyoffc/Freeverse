@@ -9,7 +9,7 @@
 |Status|Draft|
 |Author|C_armX|
 |Created|2026-09-17|
-|Updated|2026-09-17|
+|Updated|2026-12-25|
 |PID|f83fdae715291584be2d6cef8a0932adabaad1aa6812fe403c902e94e5416cf9|
 
 ## Contents
@@ -138,7 +138,7 @@ The following ContentTypes are NOT used in Square mode and senders MUST NOT emit
 - `SYMKEY`, `MEMBERS` -- no symmetric key, no member-list push (membership is on chain).
 - `ROOM_INFO`, `ROOM_LEAVE` -- specific to Room mode.
 
-The following ContentTypes are valid: `TEXT`, `HAT`, `STREAM`, `VOICE`, `REACTION`, `EDIT`, `DELETE`, `FORWARD`, `TYPING`, `RECEIPT`, `PRESENCE`, `REQUEST`, `RESPONSE`, `HISTORY`. (`HISTORY` is allowed but in practice rarely needed, see §5.)
+The following ContentTypes are valid: `TEXT`, `HAT`, `STREAM`, `VOICE`, `REACTION`, `EDIT`, `DELETE`, `FORWARD`, `TYPING`, `RECEIPT`, `PRESENCE`, `REQUEST`, `RESPONSE`, `HISTORY`, `GAME`. (`GAME` carries games played in the Square and is defined in FIMP6. `HISTORY` is allowed but in practice rarely needed, see §5.)
 
 ## 5. Request / Response
 
@@ -229,7 +229,7 @@ Changes from FIMP3V2:
 3. A client may read a square as soon as its join is broadcast, and MUST NOT post until the join is confirmed (§3.2, §8.1).
 4. Receivers de-duplicate on `(senderId, id)` and discard messages not addressed to the square (§6, §9.5).
 
-Additions within version 3, none of which changes the wire: edit and withdraw, replies and mentions are defined in FIMP0 §Message Conventions, and Squares are stated to have no announcements (§4.1).
+Additions within version 3, none of which changes the wire: edit and withdraw, replies and mentions are defined in FIMP0 §Message Conventions, and Squares are stated to have no announcements (§4.1); `GAME` is a valid ContentType (§4.2, FIMP6).
 
 Changes from FIMP3V1, retained from version 2, are confined to the envelope: `content` and `dataBase64` are no longer envelope fields but the two sections of the single `body` field, with binary data raw rather than Base64; and inline payload size is governed by the destination's resolved budget (FIMP0V3 §Payload Sizing) rather than a fixed constant. Square's IM layer remains plaintext, so the sealing changes of FIMP1V2 / FIMP2V2 / FIMP4V2 did not apply here.
 
@@ -247,6 +247,7 @@ Wire-incompatible changes require a new version number.
 - **FIMP1V3** -- P2P mode (used for any direct member-to-member request/response).
 - **FIMP2V3** -- Room mode (closed local-managed group).
 - **FIMP4V3** -- Team mode (closed on-chain owner-managed group with encryption).
+- **FIMP6V1** -- Games played in a Square ([FIMP6V1_Game](FIMP6V1_Game.md)).
 - **FEIP** -- Defines the on-chain `Square` entity, Create/Join/Leave/Update transactions, and the `members` list semantics.
 - **FAPI11V1 (BASE)** -- Used to query Square records on chain.
 - **FAPI13V1 (DOCK)** -- Store-and-forward; one item stored under `recipients = [<squareId>]` for every reader to fetch.
