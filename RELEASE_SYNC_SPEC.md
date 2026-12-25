@@ -48,6 +48,22 @@ Status: implemented on branch `release-sync`, 2026-10-08. Not carved yet.
    DID is of a document that names its own id. The edited files are left in
    the working tree for the user to commit. A document whose only difference
    from the chain is that its PID row is still empty counts as unchanged.
+   **The member list** (FVEP11 2.5). A root (`sn` 0) whose `## <TYPE> List`
+   table has `PID` and `DID` columns pins its family. It is planned after its
+   members and carved after them, whatever its place in the list:
+   - `Ver`, `PID` and `DID` are filled in from the members' records as they
+     stand when the root is carved: the new DID of a member carved in this
+     run, the old one of a member whose update was skipped or failed. A member
+     never published has no PID, so the root fails and nothing is written.
+   - The members are the signer's active records of that type, those in no
+     scanned repo included. The table must have exactly their rows, by `SN`; a
+     missing, extra or stopped one is reported under Needs attention and fixed
+     by hand, since the other columns are the author's.
+   - Selecting a member selects its root, and deselecting the root deselects
+     its members. If the root is skipped in review or fails after a member
+     went out, the run says so, and the next scan offers the root again.
+   - The filled-in document is left in the working tree to commit. If it is
+     not committed, the root still compares as unchanged.
 7. **DISK.** Every `.md`, every code archive, every app's release asset and
    every work's file is first copied into the app's
    own file store and registered as a HAT in the signer's Files. An app asset,
@@ -61,8 +77,17 @@ Status: implemented on branch `release-sync`, 2026-10-08. Not carved yet.
    carved onto DISK unencrypted and permanently (`HatSyncService.uploadRaw`,
    `permanent: true`), so anyone can fetch it by the DID on chain. A DID that
    DISK already holds permanently is not uploaded again.
-8. **GitHub.** Code archives are also uploaded to the release as
-   `<name>-<tag>.zip` (`gh release upload --clobber`). App DIDs come from
+8. **GitHub.** A code's zip already on the release is used as it is and
+   never replaced: the asset the code's `asset` pattern names, else
+   `<name>-<tag>.zip`. It is downloaded and must hold exactly the tagged
+   files (same paths, CRCs and sizes; the top folder may differ). Its bytes
+   go onto DISK and its DID is carved, so the release's signed DID list
+   stays true. A zip that holds other files fails that code and is left
+   alone; so does a pattern matching two assets, or a release whose assets
+   cannot be listed. Only when the release has no such zip is the
+   archive built here uploaded as `<name>-<tag>.zip`. (Before 2026-12-12 the
+   run always uploaded with `--clobber`, which replaced signed zips with
+   the same files at a different DID.) App DIDs come from
    GitHub's SHA-256 asset digest (the double hash is the SHA-256 of the
    single one), so nothing has to be downloaded. An asset without a digest
    is downloaded and hashed instead.
@@ -143,6 +168,8 @@ inferred from the tree.
 - A code reference is a code `name`, optionally `<repo>/<name>`. It resolves
   to this run's code, or to the signer's on-chain code.
 - `asset` may use `*` (`Freer-*.dmg`).
+- A code's optional `asset` names its source zip on the release when that is
+  not `<name>-<tag>.zip` (`"name": "Freer for Android", "asset": "Freer-v*.zip"`).
 - `"path": "."` makes the whole repo one code.
 - A manifest change (desc, langs, types, links) is itself a reason to update
   a code or app.

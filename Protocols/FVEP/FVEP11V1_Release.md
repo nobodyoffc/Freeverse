@@ -36,7 +36,7 @@
 
 ## Abstract
 
-FVEP11 Release defines how the protocols, code and apps of a software release are registered on chain with FEIP1 Protocol, FEIP2 Code and FEIP15 APP, and the works it publishes with FEIP21 Text, FEIP23 Sound, FEIP24 Image and FEIP25 Video, so that anyone can check a registration against the release it names. It fixes what each DID is the hash of, including a byte-exact code archive that any tool can rebuild from the repository; how a record is kept across versions; how a document names its own PID; which home keys point where; and the freeverse-release.json manifest that tells a tool what a repository releases. It adds no on-chain operation.
+FVEP11 Release defines how the protocols, code and apps of a software release are registered on chain with FEIP1 Protocol, FEIP2 Code and FEIP15 APP, and the works it publishes with FEIP21 Text, FEIP23 Sound, FEIP24 Image and FEIP25 Video, so that anyone can check a registration against the release it names. It fixes what each DID is the hash of, including a byte-exact code archive that any tool can rebuild from the repository; how a record is kept across versions; how a document names its own PID; how a root protocol lists the members of its family; which home keys point where; and the freeverse-release.json manifest that tells a tool what a repository releases. It adds no on-chain operation.
 
 ## Motivation
 
@@ -58,6 +58,8 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 |Release|A tagged version of a repository, with its assets (e.g. a GitHub release).|
 |Entity|A protocol, code or app registered with FEIP1, FEIP2 or FEIP15, or a work.|
 |Work|A text, image, sound or video published with FEIP21, FEIP24, FEIP23 or FEIP25: one file of the release, such as a course video or a guide.|
+|Family|The protocols of one owner that share a `type`, such as all FBP protocols.|
+|Root|The protocol with `sn` 0 of a family (`FBP0`). The others are its **members**.|
 |Record id|The `pid`, `codeId`, `aid`, `textId`, `imageId`, `soundId` or `videoId`: the txid of the entity's `publish`.|
 |Owner|The FID that published the record (a work's `publisher`). Only the owner can update it: the parsers ignore an `update` whose signer is not the owner. A master (FEIP6) may stop, recover or close a protocol, code or app, and delete or recover a work, but not update it.|
 
@@ -108,6 +110,18 @@ A file whose Summary disagrees with its name, such as a change proposal, is not 
 
 4. **Storage.** The document, as hashed, SHOULD be stored permanently and unencrypted on DISK under its DID, so that anyone can fetch it by the DID on chain.
 
+5. **The member list.** A root MAY pin its family by listing the PID and DID of every member. The root's PID then names the family in its current state, and the root's DID names the exact text of the root and of every member.
+   - **Form.** The list is the first pipe table under the root's `## <TYPE> List` heading. A root pins its family if that table has the columns `SN`, `Name`, `Ver`, `PID` and `DID`; other columns are allowed. A root without `PID` and `DID` columns pins nothing, and the rest of this rule does not apply to it.
+   - **Rows.** There is one row for each member whose record is active, in order of `SN`. `Ver`, `PID` and `DID` are the `ver`, record id and `did` of the member's record once the release's carves are applied. The root MAY have a row for itself, whose `PID` and `DID` are left empty: a file cannot contain its own hash.
+   - **Refresh.** When a member's DID changes, with or without a new `ver`, or a member is added, stopped, closed or recovered, the list MUST be refreshed and the root carved as an `update` in the same release.
+   - **Order.** Members are carved before their root. `Ver`, `PID` and `DID` are filled in, and the root's own `PID` row (see 3), **before** the root's DID is computed. A root MUST NOT be carved while a member's row is incomplete.
+   - **Root version.** A refresh does not change the root's `ver` or file name. The `ver` rises only when the root's own rules change. The root's on-chain history records each refresh.
+   - **Generated cells.** `Ver`, `PID` and `DID` are written by the releasing tool, not by hand. A repository's root that differs from the registered one only in these cells or by an empty `PID` row is compared after they are filled in.
+   - **No cycles.** A member MUST NOT contain its root's DID. It SHOULD refer to its root by name (`FBP0`) or PID rather than by a versioned file name, so that a new version of the root does not change its members.
+   - **Storage.** The root and every member it lists MUST be stored as in 4, and earlier versions SHOULD be kept, so that an old root DID can still be resolved.
+
+   To verify a family from a root DID, fetch the root by that DID and check its hash, then fetch each member by its listed DID and check its hash. No other record is needed.
+
 ### 3. Code archives
 
 A code is a module of a repository (a directory) or, with path `.`, the whole repository. Its `ver` is the release tag, and its `did` is the sha256x2 of its **archive**, built as follows.
@@ -155,9 +169,9 @@ A release MAY publish works: the videos of a course, the images of a guide, a do
 
 ### 6. Links
 
-1. A code's `protocols` lists the record ids of the protocols it implements. A family MAY be named by its root protocol (`FEIP0`, `FUDP0`, …) rather than by each member, to fit the OP_RETURN.
+1. A code's `protocols` lists the record ids of the protocols it implements. A family MAY be named by its root protocol (`FEIP0`, `FUDP0`, …) rather than by each member, to fit the OP_RETURN. Such a link is a PID, so it follows the family's later updates; to fix the exact text, quote the root's DID (2.5).
 2. An app's `codes` and `protocols` list the record ids of the code it is built from and the protocols it speaks.
-3. Protocols are carved before code, and code before apps, so every link names a record that exists. A record id is known as soon as its carve is broadcast; it need not be confirmed first.
+3. Protocols are carved before code, members before a root that lists them (2.5), and code before apps, so every link names a record that exists. A record id is known as soon as its carve is broadcast; it need not be confirmed first.
 
 ### 7. Home keys
 
@@ -255,12 +269,23 @@ A viewer who fetched the file from either location computes sha256x2 and compare
 
 FeipClient's files are the same at tags `v0.3` and `v0.3.1`. Both archives are byte-identical (`did` `3b122fdc…`), so releasing `v0.3.1` leaves the FeipClient record as it is.
 
+### Example 5: A member of a pinned family changes
+
+FBP0 lists FBP1 to FBP10 with their PIDs and DIDs. A release corrects the text of `FBP9V1_MempoolPolicy.md` and leaves its `ver` at 1.
+
+1. Carve FEIP1 `update` for FBP9, with its new `did`.
+2. In FBP0's list, write FBP9's new DID. No other row changes.
+3. Hash FBP0 and carve FEIP1 `update` for it, with `ver` still "1" and the new `did`.
+
+An app that lists FBP0's PID needs no change. An audit that quoted FBP0's earlier DID still resolves to the text it examined, FBP9 included.
+
 ## Versioning
 
 |Version|Date|Changes|
 |---|---|---|
 |1|2026-10-09|Initial version. DID rules for protocols, code and apps; the byte-exact code archive; identity across versions; the PID row; links and home keys; the release manifest.|
 |1|2026-11-01|Works (section 5): texts, images, sounds and videos published from a release, their DIDs, locations, covers and identity; manifest `owner` and `works`. Links, home keys and the manifest renumbered 6–8. Draft, so revised in place.|
+|1|2026-12-25|The member list (2.5): a root protocol can list the PID and DID of every member, so that its DID fixes the whole family. Draft, so revised in place.|
 
 ## Related Protocols
 
@@ -277,7 +302,7 @@ FeipClient's files are the same at tags `v0.3` and `v0.3.1`. Both archives are b
 
 ## Reference Implementation
 
-- `FreerForMac/Packages/FCDomain/Sources/FCDomain/ReleaseSync/` — Release Sync in Freer for macOS: manifest (`ReleaseManifest.swift`), protocol documents and the PID row (`ProtocolDoc.swift`), the code archive (`DeterministicZip.swift`, `ReleaseTools.swift`), matching and planning (`ReleasePlan.swift`), carving (`ReleaseRunner.swift`), works (`ReleaseWorks.swift`). Its design notes are `RELEASE_SYNC_SPEC.md`.
+- `FreerForMac/Packages/FCDomain/Sources/FCDomain/ReleaseSync/` — Release Sync in Freer for macOS: manifest (`ReleaseManifest.swift`), protocol documents and the PID row (`ProtocolDoc.swift`), the member list (`ProtocolFamily.swift`), the code archive (`DeterministicZip.swift`, `ReleaseTools.swift`), matching and planning (`ReleasePlan.swift`), carving (`ReleaseRunner.swift`), works (`ReleaseWorks.swift`). Its design notes are `RELEASE_SYNC_SPEC.md`.
 - The code archive in Python, standard library only. It reproduces the DIDs of the Swift implementation byte for byte:
 
 ```python
