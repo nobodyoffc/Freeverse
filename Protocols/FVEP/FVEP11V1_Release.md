@@ -111,12 +111,13 @@ A file whose Summary disagrees with its name, such as a change proposal, is not 
 4. **Storage.** The document, as hashed, SHOULD be stored permanently and unencrypted on DISK under its DID, so that anyone can fetch it by the DID on chain.
 
 5. **The member list.** A root MAY pin its family by listing the PID and DID of every member. The root's PID then names the family in its current state, and the root's DID names the exact text of the root and of every member.
-   - **Form.** The list is the first pipe table under the root's `## <TYPE> List` heading. A root pins its family if that table has the columns `SN`, `Name`, `Ver`, `PID` and `DID`; other columns are allowed. A root without `PID` and `DID` columns pins nothing, and the rest of this rule does not apply to it.
-   - **Rows.** There is one row for each member whose record is active, in order of `SN`. `Ver`, `PID` and `DID` are the `ver`, record id and `did` of the member's record once the release's carves are applied. The root MAY have a row for itself, whose `PID` and `DID` are left empty: a file cannot contain its own hash.
+   - **Form.** The list is the first pipe table under the root's `## <TYPE> List` heading. A root pins its family if that table has `PID` and `DID` columns; it MUST then also have `SN`, `Name`, `Ver` and `Status`, and other columns are allowed. A root without `PID` and `DID` columns pins nothing, and the rest of this rule does not apply to it.
+   - **Rows.** There is one row for each member, in order of `SN`. `Ver`, `PID` and `DID` are the `ver`, record id and `did` of the member's record once the release's carves are applied, and `Status` is that record's state on chain: `active`, `stopped` or `closed`. It is not the `Status` of the member's Summary table. The root MAY have a row for itself, whose `Status` is `active` and whose `PID` and `DID` are left empty: a file cannot contain its own hash.
+   - **Inactive members.** A member that is stopped or closed keeps its row, with that `Status` and the `ver` and `did` its record last had: its rules may still apply to what was made under them, as old consensus rules do to old blocks. A member that became inactive before it was ever listed need not be added. If a closed member is published afresh under the same `sn`, the row names the new record.
    - **Refresh.** When a member's DID changes, with or without a new `ver`, or a member is added, stopped, closed or recovered, the list MUST be refreshed and the root carved as an `update` in the same release.
-   - **Order.** Members are carved before their root. `Ver`, `PID` and `DID` are filled in, and the root's own `PID` row (see 3), **before** the root's DID is computed. A root MUST NOT be carved while a member's row is incomplete.
+   - **Order.** Members are carved before their root. `Ver`, `Status`, `PID` and `DID` are filled in, and the root's own `PID` row (see 3), **before** the root's DID is computed. A root MUST NOT be carved while a member's row is incomplete.
    - **Root version.** A refresh does not change the root's `ver` or file name. The `ver` rises only when the root's own rules change. The root's on-chain history records each refresh.
-   - **Generated cells.** `Ver`, `PID` and `DID` are written by the releasing tool, not by hand. A repository's root that differs from the registered one only in these cells or by an empty `PID` row is compared after they are filled in.
+   - **Generated cells.** `Ver`, `Status`, `PID` and `DID` are written by the releasing tool, not by hand. A repository's root that differs from the registered one only in these cells or by an empty `PID` row is compared after they are filled in.
    - **No cycles.** A member MUST NOT contain its root's DID. It SHOULD refer to its root by name (`FBP0`) or PID rather than by a versioned file name, so that a new version of the root does not change its members.
    - **Storage.** The root and every member it lists MUST be stored as in 4, and earlier versions SHOULD be kept, so that an old root DID can still be resolved.
 
@@ -285,7 +286,7 @@ An app that lists FBP0's PID needs no change. An audit that quoted FBP0's earlie
 |---|---|---|
 |1|2026-10-09|Initial version. DID rules for protocols, code and apps; the byte-exact code archive; identity across versions; the PID row; links and home keys; the release manifest.|
 |1|2026-11-01|Works (section 5): texts, images, sounds and videos published from a release, their DIDs, locations, covers and identity; manifest `owner` and `works`. Links, home keys and the manifest renumbered 6–8. Draft, so revised in place.|
-|1|2026-12-25|The member list (2.5): a root protocol can list the PID and DID of every member, so that its DID fixes the whole family. Draft, so revised in place.|
+|1|2026-12-25|The member list (2.5): a root protocol can list the PID, DID and on-chain status of every member, so that its DID fixes the whole family. Draft, so revised in place.|
 
 ## Related Protocols
 

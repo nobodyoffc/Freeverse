@@ -122,7 +122,7 @@ FBP changes that are not backward-compatible constitute a **hard fork** and MUST
 ### 3. Versioning
 
 FBP protocols evolve through versioning:
-- The version number is incremented for each change. Refreshing the PIDs and DIDs in the [FBP List](#fbp-list) is not a change of FBP0: its version number rises only when its own rules change.
+- The version number is incremented for each change. Refreshing the generated columns of the [FBP List](#fbp-list) is not a change of FBP0: its version number rises only when its own rules change.
 - All previous versions remain documented for historical reference.
 - Active nodes MUST implement the latest version of each FBP consensus protocol, and MUST still validate each block with the rules that were in force at its height.
 
@@ -192,18 +192,18 @@ More categories can be added as needed.
 
 ## FBP List
 
-`Ver`, `PID` and `DID` are filled in by the release tool when the protocols are carved, and MUST NOT be edited by hand. `PID` and `DID` are empty until the first publication. The row of FBP0 has no PID or DID, because a file cannot contain its own hash.
+`Ver`, `Status`, `PID` and `DID` are filled in by the release tool when the protocols are carved, and MUST NOT be edited by hand. `Status`, `PID` and `DID` are empty until the first publication. `Status` is the state of the protocol's record on chain: `active`, `stopped` or `closed`. A stopped or closed protocol stays in the list, because blocks made under its rules are still validated with them. The row of FBP0 has no PID or DID, because a file cannot contain its own hash.
 
-|SN|Name|Ver|Category|Description|PID|DID|
-|---|---|---|---|---|---|---|
-|0|FBP|1|Foundation|This document. Defines the general rules of FBP.|||
-|1|[Block](FBP1V1_Block.md)|1|Foundation|Block and header format, validation rules, and UTXO set order.|||
-|2|[Transaction](FBP2V1_Transaction.md)|1|Transaction|Transaction format, limits, lock times, and `OP_RETURN` rules.|||
-|3|[Script](FBP3V1_Script.md)|1|Transaction|Script execution, Schnorr signatures, and signature hash.|||
-|4|[ProofOfWork](FBP4V1_ProofOfWork.md)|1|Mining|Compact target, proof of work, and difficulty adjustment.|||
-|5|[BlockReward](FBP5V1_BlockReward.md)|1|Mining|Miner subsidy, public fund, and coinbase maturity.|||
-|6|[ChainParameters](FBP6V1_ChainParameters.md)|1|Foundation|Genesis blocks, activation heights, and address prefixes per network.|||
-|7|[ChainSelection](FBP7V1_ChainSelection.md)|1|Foundation|Choice of the active chain, parking, and finalization.|||
-|8|[Network](FBP8V1_Network.md)|1|Network|Peer-to-peer messages, synchronization, and limits.|||
-|9|[MempoolPolicy](FBP9V1_MempoolPolicy.md)|1|Network|Relay and mining policy. Not consensus.|||
-|10|[ExtraCoinbaseMaturity](FBP10V1_ExtraCoinbaseMaturity.md)|1|Mining|Scheduled soft fork: maturity for all coinbase outputs.|||
+|SN|Name|Ver|Status|Category|Description|PID|DID|
+|---|---|---|---|---|---|---|---|
+|0|FBP|1||Foundation|This document. Defines the general rules of FBP.|||
+|1|[Block](FBP1V1_Block.md)|1||Foundation|Block and header format, validation rules, and UTXO set order.|||
+|2|[Transaction](FBP2V1_Transaction.md)|1||Transaction|Transaction format, limits, lock times, and `OP_RETURN` rules.|||
+|3|[Script](FBP3V1_Script.md)|1||Transaction|Script execution, Schnorr signatures, and signature hash.|||
+|4|[ProofOfWork](FBP4V1_ProofOfWork.md)|1||Mining|Compact target, proof of work, and difficulty adjustment.|||
+|5|[BlockReward](FBP5V1_BlockReward.md)|1||Mining|Miner subsidy, public fund, and coinbase maturity.|||
+|6|[ChainParameters](FBP6V1_ChainParameters.md)|1||Foundation|Genesis blocks, activation heights, and address prefixes per network.|||
+|7|[ChainSelection](FBP7V1_ChainSelection.md)|1||Foundation|Choice of the active chain, parking, and finalization.|||
+|8|[Network](FBP8V1_Network.md)|1||Network|Peer-to-peer messages, synchronization, and limits.|||
+|9|[MempoolPolicy](FBP9V1_MempoolPolicy.md)|1||Network|Relay and mining policy. Not consensus.|||
+|10|[ExtraCoinbaseMaturity](FBP10V1_ExtraCoinbaseMaturity.md)|1||Mining|Scheduled soft fork: maturity for all coinbase outputs.|||
