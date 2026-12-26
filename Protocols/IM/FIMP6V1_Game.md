@@ -95,6 +95,7 @@ It MUST NOT be sent with any other `type`. A receiver MUST ignore a Room's `GAME
 |`MOVE`|the player to move|`moves`: string|The **whole** move list, ending with the new move.|
 |`RESIGN`|either player|--|The other player wins.|
 |`DRAW`|either player|`n`: integer, the number of moves played so far|Offers a draw, or agrees to the one offered (§4.7).|
+|`DECLINE`|the player offered a draw|`n`: integer, the number of moves played so far|Turns the offer down (§4.7).|
 |`CLAIM`|the player waiting|`n`: integer, the number of moves played so far|Wins because the other player ran out of time.|
 |`SUPPORT`|a member who is not playing|`side`: `FIRST` or `SECOND`|Shows support for a side.|
 
@@ -127,7 +128,7 @@ For a known `game` and `v`, it MUST also ignore a message:
 10. in which any field of §2.3 has the wrong type, even one its `op` does not use;
 11. that lacks a required field of its `op`, or gives one of its `op`'s fields a value not listed;
 12. that is a `CHALLENGE` whose `to` is the challenger;
-13. that is a `MOVE` whose `moves` is not a legal list for the game (§5-§7), or a `CLAIM` or `DRAW` whose `n` is more than the game's longest list.
+13. that is a `MOVE` whose `moves` is not a legal list for the game (§5-§7), or a `CLAIM`, `DRAW` or `DECLINE` whose `n` is more than the game's longest list.
 
 A field that is JSON `null` counts as absent, and so does an empty `to`. Unknown fields are ignored.
 
@@ -196,7 +197,8 @@ A rematch is a new `CHALLENGE`, with a new `gameId`, `to` set to the opponent, a
 1. A `DRAW` counts while the game is being played, from either player, if its `n` equals the number of moves accepted so far. It then stands as that player's offer.
 2. An offer ends when a move of the **other** player is accepted. The player's own move does not end it. When one `MOVE` brings several moves at once, every offer ends.
 3. When both players' offers stand, the game ends in a draw.
-4. An offer does not change the clock, nor put off abandonment.
+4. A `DECLINE` counts while the other player's offer stands, whoever's turn it is, if its `n` equals the number of moves accepted so far. It ends that offer. Until another move is accepted, a further `DRAW` from the player declined is ignored, unless it agrees to an offer of the other player's.
+5. Neither a `DRAW` nor a `DECLINE` changes the clock or puts off abandonment.
 
 ## 5. Gomoku
 
@@ -258,7 +260,7 @@ A `SLOW` game can outlast the default storage of 7 days, and without its `CHALLE
 
 ## 10. Test Vectors
 
-`gameVectors.json` holds 109 cases, each a set of items and the games they must give: wins in every direction, six in a row, a full board, two accepts, conflicting moves, gaps, replays, late moves, early claims, changed support, draw offers, a forged `gameId` and malformed content. `gameRules.json` tests the rules of Chess and Xiangqi: how many sequences of legal moves 18 known positions have, and 58 whole games with their ends. FC-AJDK (Java) and FCDomain (Swift) check both files. An implementation MUST reproduce every case.
+`gameVectors.json` holds 118 cases, each a set of items and the games they must give: wins in every direction, six in a row, a full board, two accepts, conflicting moves, gaps, replays, late moves, early claims, changed support, draw offers and their refusal, a forged `gameId` and malformed content. `gameRules.json` tests the rules of Chess and Xiangqi: how many sequences of legal moves 18 known positions have, and 58 whole games with their ends. FC-AJDK (Java) and FCDomain (Swift) check both files. An implementation MUST reproduce every case.
 
 ## 11. Security Considerations
 
@@ -277,7 +279,7 @@ A `SLOW` game can outlast the default storage of 7 days, and without its `CHALLE
 |---|---|---|
 |1|2026-12-25|Initial specification: the `GAME` content type, order and time, challenges, moves, the clock, support, and Gomoku.|
 |1|2026-12-26|Still a draft: games in Rooms (§2.1, §3, §8).|
-|1|2026-12-26|Still a draft: Chess and Xiangqi (§6, §7) and draw offers (§4.7). `black` became `first`, and `BLACK` and `WHITE` became `FIRST` and `SECOND`. Content may be 4096 bytes.|
+|1|2026-12-26|Still a draft: Chess and Xiangqi (§6, §7) and draw offers, which can be declined (§4.7). `black` became `first`, and `BLACK` and `WHITE` became `FIRST` and `SECOND`. Content may be 4096 bytes.|
 
 A new game is added by defining a new `game` value, and a change to a game's rules by raising its `v`. Neither changes the version of this protocol, as long as §2.5 is kept.
 
