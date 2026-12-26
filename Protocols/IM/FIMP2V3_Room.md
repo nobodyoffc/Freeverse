@@ -82,7 +82,7 @@ A Room differs from a Team (FIMP4) in that Room state is **purely local**: there
 |`owner`|FID|Yes|Owner FID.|
 |`members`|list of FIDs|Yes|Current member list, including the owner.|
 |`pendingMembers`|list of FIDs|No (local)|Owner-side bookkeeping: invited members that have not yet confirmed joining via `ROOM_ACCEPT` (§4.6). A subset of `members`. Never sent on the wire.|
-|`home`|map<string,string>|Yes (optional)|Service map for the room (typically an advertised DOCK URL using key `"DOCK@No1_NrC7"`). MAY be null.|
+|`home`|map<string,string>|Yes (optional)|Service map for the room (typically an advertised DOCK URL using key `"DOCK@No1_NrC7"`). A room MUST have a DOCK when it is created (§6); a receiver MUST tolerate a room without one, made by an earlier client.|
 |`symkeyVersion`|int32|Yes (in `RoomInfo`)|Current symkey version.|
 |`symkeyCipher` (local: encrypted-for-owner; wire: encrypted-for-recipient)|string (JSON)|Yes (in `RoomInfo`)|Current symkey wrapped to a specific recipient's pubkey. The wire copy is per-recipient; the local copy stored on the owner is wrapped to the owner's own pubkey.|
 |`symkeyHistory`|map<version, cipher>|No (local)|Older symkey ciphers, used to decrypt past messages.|
@@ -113,7 +113,7 @@ A Room differs from a Team (FIMP4) in that Room state is **purely local**: there
 
 The `symkey` field is per-recipient: each member receives a `RoomInfo` whose `symkey` is wrapped to **that** member's pubkey. All other fields are identical across recipients.
 
-A `RoomInfo` MAY omit `home`. It MUST include all other fields.
+A `RoomInfo` MUST include all fields. Only a room without a DOCK or any other service, made by an earlier client, omits `home`.
 
 ## 3. Lifecycle
 
@@ -407,7 +407,9 @@ The DISK file MUST be a JSON array of `ImMessage` records (in the same form used
 
 Receivers fetch room messages with `dock.fetch` using `recipientIds = [<roomId>]`. The DOCK stores an item under the ids it is addressed to and returns it to whoever asks for one of them; it does not check membership, so every membership rule in this document is enforced by the receiver. Receivers also separately fetch their own P2P inbox (`recipientIds = [<own FID>]`) to receive the control messages above.
 
-The owner of a room SHOULD configure the room's `home` map to advertise a DOCK URL the owner controls, so that all members read one stored copy of each message from the same DOCK. If `home` is absent, senders fall back to their own DOCK with `targetDockUrl` set per recipient -- which, for chat messages, requires a separate post per member and is not equivalent to a true broadcast.
+The owner of a room MUST advertise a DOCK in the room's `home` map, preferably one the owner controls, so that all members read one stored copy of each message from the same DOCK.
+
+A sender MUST NOT store a room message on its own DOCK in place of the room's: the members do not fetch from it, so the message would look sent and reach nobody. When the room's DOCK is named but cannot be resolved or reached, the sender SHOULD try again and then report the message as failed. When none is named, it MUST report the failure at once. Forwarding through the sender's own DOCK with `targetDockUrl` set to the room's DOCK is not affected.
 
 A receiver MUST de-duplicate incoming messages by `(senderId, id)` and discard any whose `targetId` is not the room it fetched for (FIMP0V3 Message Signing §4). De-duplicating by dock id alone is not enough: a replay is stored under a new one.
 
@@ -554,6 +556,8 @@ Amendments made within version 3, during development:
 5. Recovery asks the message's sender automatically; the retry limit is a MUST with persisted state, counted per responder, and rises from one minute to two to match FIMP4 (§7.4).
 6. Refused requests join the distribution record (§8.7).
 7. Edit and withdraw, replies, mentions and owner announcements are defined, in FIMP0 §Message Conventions (§4.1).
+8. `GAME` is a chat ContentType of a room (§4.1, FIMP6).
+9. A room must have a DOCK, and a sender never stores a room message on its own DOCK in place of the room's (§2.1, §6).
 
 **None of these changes the wire**, so none requires a new version number: every one is either a constraint on the value carried in an existing field or a local record that is never transmitted. A build implementing them exchanges bytes with a build that does not; what differs is which values are minted and which messages are stored.
 
