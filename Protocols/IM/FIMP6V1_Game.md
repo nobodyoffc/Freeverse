@@ -135,7 +135,7 @@ A later game, or a later version of one, MUST therefore keep the fields of §2.2
 
 FAPI13 DOCK stamps each item with a `createTime` when it stores it, including an item forwarded from another DOCK. The items of one chat are ordered by **`(createTime, id)`**, ascending, where `id` is the `DockItem.id`. "First", "before", "after" and "time" in this document refer to that order and to `createTime`.
 
-- A `GAME` message MUST count only when fetched from the chat's own DOCK (`home`, FIMP3 §2 or FIMP2 §2.1). A Room without a DOCK in its `home` has no games. A copy that arrives any other way MUST be dropped **before** its `(senderId, id)` is remembered for de-duplication, or the real one would be dropped as a replay.
+- A `GAME` message MUST count only when fetched from the chat's own DOCK (`home`, FIMP3 §2 or FIMP2 §2.1). A Room without a DOCK in its `home` has no games. While a client does not yet know the chat's DOCK, it MUST keep the item and judge it later, not drop it. A copy that arrives any other way MUST be dropped **before** its `(senderId, id)` is remembered for de-duplication, or the real one would be dropped as a replay.
 - If a message is stored more than once, its earliest item counts.
 - `createTime` is kept with the message as a local field. It is not part of the envelope.
 - The `dock.put` response carries no `createTime`. A sender learns the time of its own message by fetching it back, so it MUST NOT skip its own `GAME` messages when fetching, and SHOULD show a move as "sending" until then.
