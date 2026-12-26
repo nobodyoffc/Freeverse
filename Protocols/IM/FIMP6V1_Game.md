@@ -258,7 +258,7 @@ A `SLOW` game can outlast the default storage of 7 days, and without its `CHALLE
 
 ## 10. Test Vectors
 
-`gameVectors.json` holds 109 cases, each a set of items and the games they must give: wins in every direction, six in a row, a full board, two accepts, conflicting moves, gaps, replays, late moves, early claims, changed support, draw offers, a forged `gameId` and malformed content. `gameRules.json` tests the rules of Chess and Xiangqi: how many sequences of legal moves 18 known positions have, and 58 whole games with their ends. FC-AJDK (Java) checks both files; FCDomain (Swift) checks the first as it was before Chess and Xiangqi. An implementation MUST reproduce every case.
+`gameVectors.json` holds 109 cases, each a set of items and the games they must give: wins in every direction, six in a row, a full board, two accepts, conflicting moves, gaps, replays, late moves, early claims, changed support, draw offers, a forged `gameId` and malformed content. `gameRules.json` tests the rules of Chess and Xiangqi: how many sequences of legal moves 18 known positions have, and 58 whole games with their ends. FC-AJDK (Java) and FCDomain (Swift) check both files. An implementation MUST reproduce every case.
 
 ## 11. Security Considerations
 
