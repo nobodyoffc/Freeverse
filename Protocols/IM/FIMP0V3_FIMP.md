@@ -34,7 +34,7 @@
 |Status|Draft|
 |Author|C_armX|
 |Created|2026-05-08|
-|Updated|2026-12-25|
+|Updated|2026-12-26|
 |PID|869c8b1e8c0c82fe4cc1ddf743f9dcd068ab03407ed6d915ca9fba1352c4352b|
 
 ## Abstract
@@ -498,7 +498,7 @@ Descriptions below refer to the `content` and `data` sections of `body` (§[The 
 |19|`ROOM_DISBAND`|Room disband notification (Room mode only). `content` is the `roomId`. Sent by the room owner. See FIMP2.|
 |20|`ROOM_REMOVED`|Room member-removal notification (Room mode only). `content` is the `roomId`; sent by the room owner to a removed member. See FIMP2.|
 |21|`CALL`|Voice call and meeting signalling. `content` is JSON with an `op` (`INVITE`, `ACCEPT`, `REJECT`, `CANCEL`, `HANGUP` in P2P; `MEETING_START`, `MEETING_END` in Room and Team; `MEETING_INVITE` and its `MEETING_END` in P2P). Not a chat row, except a meeting's card and a client's local call records. See FIMP5.|
-|22|`GAME`|A move or other act in a game (Square mode only). `content` is JSON with `game`, `v`, `op` and `gameId`. Not a chat row: a client shows one card per game. See FIMP6.|
+|22|`GAME`|A move or other act in a game (Square and Room modes only). `content` is JSON with `game`, `v`, `op` and `gameId`. Not a chat row: a client shows one card per game. See FIMP6.|
 
 > **Note:** ordinals 18-20 were appended after the initial Draft. They are Room-mode control signals; other modes MUST NOT emit them. Ordinal 21 was appended on 2026-09-23 for FIMP5, and ordinal 22 on 2026-12-25 for FIMP6; a client that does not know one of them SHOULD drop such a message quietly rather than show its content.
 
@@ -853,7 +853,7 @@ These were added after version 3 was first published. None changes the wire, so 
 |5|Mentions are `@CID` or `@FID` text, found by fixed token rules.|[Message Conventions §3](#3-mentions)|
 |6|Team and Room announcements are `[ANNOUNCEMENT]` texts from the group's owner or managers.|[Message Conventions §4](#4-announcements)|
 |7|The existing `[TEAM_INVITE]` and `[TEAM_TRANSFER]` P2P notices are documented.|[Message Conventions §5](#5-team-notices)|
-|8|ContentType `GAME`, ordinal 22, for games in a Square.|[ContentType](#contenttype), FIMP6|
+|8|ContentType `GAME`, ordinal 22, for games in a Square or Room.|[ContentType](#contenttype), FIMP6|
 
 Clients that predate these additions interoperate with clients that implement them; what they lose is shown in each section.
 

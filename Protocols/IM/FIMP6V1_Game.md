@@ -9,7 +9,7 @@
 |Status|Draft|
 |Author|C_armX|
 |Created|2026-12-25|
-|Updated|2026-12-25|
+|Updated|2026-12-26|
 |PID||
 
 ## Contents
@@ -42,13 +42,13 @@
 
 ## Abstract
 
-FIMP6V1 defines small turn-based games played in a Square (FIMP3). Two members play; every other member can watch, chat and show support for a side. A game is a series of signed FIMP messages of the content type `GAME`, stored on the Square's DOCK. There is no game server and no transaction: each client replays the same messages in the DOCK's order and reaches the same state. Version 1 defines one game, Gomoku.
+FIMP6V1 defines small turn-based games played in a Square (FIMP3) or a Room (FIMP2). Two members play; every other member can watch, chat and show support for a side. A game is a series of signed FIMP messages of the content type `GAME`, stored on that chat's DOCK. There is no game server and no transaction: each client replays the same messages in the DOCK's order and reaches the same state. Version 1 defines one game, Gomoku.
 
 ## 1. Overview
 
-- **Public.** Games belong to Squares only, whose messages are signed but not encrypted. Anyone who holds a game's messages can verify it.
-- **Replayed, not reported.** No message says who won. A client takes a Square's `GAME` messages, orders them (§3) and applies the rules of §4 and §5. A message that breaks a rule is ignored.
-- **Ordered by the DOCK.** "First", "late" and "in time" are decided by when the Square's DOCK stored a message, never by the sender's `timestamp`.
+- **Two kinds of chat.** A Square's games are public: its messages are signed but not encrypted, and anyone who holds them can verify a game. A Room's games are sealed with its symkey, for its members only. **The chat** below means the Square or Room a game is played in. Games are not defined for Teams or P2P.
+- **Replayed, not reported.** No message says who won. A client takes a chat's `GAME` messages, orders them (§3) and applies the rules of §4 and §5. A message that breaks a rule is ignored.
+- **Ordered by the DOCK.** "First", "late" and "in time" are decided by when the chat's DOCK stored a message, never by the sender's `timestamp`.
 - **Nothing at stake.** The protocol has no bets, points, prizes or rankings. Its trust in the DOCK's clock (§9) is acceptable only because of that.
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in RFC 2119.
@@ -57,9 +57,16 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ### 2.1. Envelope
 
-`GAME` is ContentType ordinal **22**, appended after `CALL` (FIMP0). A `GAME` message is an ordinary Square message (FIMP3 §4.1): `type = SQUARE`, `targetId` is the `squareId`, the body is not sealed, and the author signs the envelope. It MUST NOT be sent with any other `type`.
+`GAME` is ContentType ordinal **22**, appended after `CALL` (FIMP0). A `GAME` message is an ordinary message of its chat, signed by its author like every FIMP message:
 
-- Before a `GAME` message is applied it MUST pass the receive checks of FIMP0V3 §Message Signing and the membership check of FIMP3 §8.2. **Sender** below means the verified sender.
+|Chat|`type`|`targetId`|Body|
+|---|---|---|---|
+|Square|`SQUARE`|the `squareId`|not sealed (FIMP3 §4.1)|
+|Room|`ROOM`|the `roomId`|sealed under the current symkey, with `symkeyVersion` (FIMP2 §4.1)|
+
+It MUST NOT be sent with any other `type`. A receiver MUST ignore a Room's `GAME` message whose body is not sealed.
+
+- Before a `GAME` message is applied it MUST pass the receive checks of FIMP0V3 §Message Signing and the membership check of its chat: FIMP3 §8.2 for a Square, FIMP2 §8.4 for a Room. **Sender** below means the verified sender.
 - `EDIT` and `DELETE` never apply to a `GAME` message. It gets no `RECEIPT`.
 - `GAME` messages are not chat rows. A client shows one card per game and updates it in place.
 - A client that does not know ordinal 22 SHOULD drop such a message quietly rather than show its JSON.
@@ -126,12 +133,14 @@ A later game, or a later version of one, MUST therefore keep the fields of §2.2
 
 ## 3. Order and Time
 
-FAPI13 DOCK stamps each item with a `createTime` when it stores it, including an item forwarded from another DOCK. The items of one Square are ordered by **`(createTime, id)`**, ascending, where `id` is the `DockItem.id`. "First", "before", "after" and "time" in this document refer to that order and to `createTime`.
+FAPI13 DOCK stamps each item with a `createTime` when it stores it, including an item forwarded from another DOCK. The items of one chat are ordered by **`(createTime, id)`**, ascending, where `id` is the `DockItem.id`. "First", "before", "after" and "time" in this document refer to that order and to `createTime`.
 
-- A `GAME` message MUST count only when fetched from the Square's own DOCK (`home`, FIMP3 §2). A copy that arrives any other way MUST be dropped **before** its `(senderId, id)` is remembered for de-duplication, or the real one would be dropped as a replay.
+- A `GAME` message MUST count only when fetched from the chat's own DOCK (`home`, FIMP3 §2 or FIMP2 §2.1). A Room without a DOCK in its `home` has no games. A copy that arrives any other way MUST be dropped **before** its `(senderId, id)` is remembered for de-duplication, or the real one would be dropped as a replay.
 - If a message is stored more than once, its earliest item counts.
 - `createTime` is kept with the message as a local field. It is not part of the envelope.
 - The `dock.put` response carries no `createTime`. A sender learns the time of its own message by fetching it back, so it MUST NOT skip its own `GAME` messages when fetching, and SHOULD show a move as "sending" until then.
+
+**Held messages.** In a Room, the symkey or the member list may reach a client after the messages that need it. A client SHOULD keep a `GAME` message that it cannot open, or whose sender its copy of the Room does not name, together with its `DockItem.id` and `createTime`, and take it in when the key arrives or the owner's `ROOM_INFO` names the sender. It then counts at its own `createTime`. A client MUST limit what it holds, since the DOCK does not check membership; 128 messages for one sender, 512 for one Room and 30 days are RECOMMENDED.
 
 ## 4. The Life of a Game
 
@@ -139,7 +148,7 @@ FAPI13 DOCK stamps each item with a `createTime` when it stores it, including an
 
 1. A `CHALLENGE` MUST be ignored unless its `gameId` begins with its sender's FID, and if that `gameId` is already used.
 2. A challenge lapses when it has not been accepted within **10 minutes** (`LIVE`) or **24 hours** (`SLOW`) of its own time.
-3. A FID has one open challenge in a Square. A newer `CHALLENGE` from it, even for a game the client does not know, replaces the open one. Games already started are not affected.
+3. A FID has one open challenge in a chat. A newer `CHALLENGE` from it, even for a game the client does not know, replaces the open one. Games already started are not affected.
 4. The first valid `ACCEPT` or `CANCEL` decides. The challenger cannot accept, and with `to` nobody but that FID can.
 5. On `ACCEPT`, black is the accepter, or the challenger if `black` was `CHALLENGER`.
 
@@ -189,7 +198,7 @@ A rematch is a new `CHALLENGE`, with a new `gameId`, `to` set to the opponent, a
 
 ## 6. DOCK Use
 
-`GAME` messages are posted and fetched as FIMP3 §6 defines: `recipients = [<squareId>]`, `dataType = "IM"`, on the Square's advertised DOCK. Each operation is one paid `dock.put` of under 1 KB, paid by its sender.
+`GAME` messages are posted and fetched as FIMP3 §6 and FIMP2 §6 define: `recipients` holds the `squareId` or `roomId`, `dataType = "IM"`, on the chat's advertised DOCK. A sender MUST NOT fall back to its own DOCK when the chat's cannot be resolved, as the message would never count. Each operation is one paid `dock.put` of under 1 KB, paid by its sender.
 
 A `SLOW` game can outlast the default storage of 7 days, and without its `CHALLENGE` and `ACCEPT` it cannot be shown. For those two messages of a `SLOW` game, a client SHOULD ask for 30 days (`maxDays`) if the DOCK allows it.
 
@@ -208,21 +217,24 @@ A `SLOW` game can outlast the default storage of 7 days, and without its `CHALLE
 1. **Forged moves.** Every move is signed by the player who made it (§4.2), and nobody can open a game in another FID's name (§4.1).
 2. **The DOCK operator** can delay, drop or reorder messages, or misstate `createTime`, and so decide who accepted first or who ran out of time. It cannot forge a move. Applications MUST NOT attach value to a result on the strength of this protocol alone.
 3. **Diverging clients.** Two clients that read content differently would show different games. §2.4 exists to prevent that; an implementation MUST NOT relax it.
-4. **Replay.** Anyone can store a signed message again. Only its earliest item counts (§3).
-5. **Flooding.** Storing a message costs its sender, non-members' messages are discarded, content is limited to 2048 bytes, and held lists are limited to 8 for each player.
-6. **Collusion.** One person may own both players' FIDs. The protocol cannot detect it, which is another reason for having no reward.
-7. **Privacy.** A game is public, like everything in a Square: who plays whom, when, and who supports whom.
+4. **Removed members.** Each client applies the Room member list it holds when it takes a message in. A message sent just as its author is removed may therefore count for one client and not another.
+5. **Replay.** Anyone can store a signed message again. Only its earliest item counts (§3).
+6. **Flooding.** Storing a message costs its sender, non-members' messages are discarded, content is limited to 2048 bytes, and held lists are limited to 8 for each player.
+7. **Collusion.** One person may own both players' FIDs. The protocol cannot detect it, which is another reason for having no reward.
+8. **Privacy.** A game in a Square is public: who plays whom, when, and who supports whom. A Room's moves are readable by its members only, but its DOCK sees that `GAME` messages are sent, by whom and when. The `TEXT` of §7 also shows it the `gameId`, in `threadId`.
 
 ## 10. Versioning
 
 |Version|Date|Changes|
 |---|---|---|
 |1|2026-12-25|Initial specification: the `GAME` content type, order and time, challenges, moves, the clock, support, and Gomoku.|
+|1|2026-12-26|Still a draft: games in Rooms (§2.1, §3, §6).|
 
 A new game is added by defining a new `game` value, and a change to a game's rules by raising its `v`. Neither changes the version of this protocol, as long as §2.5 is kept.
 
 ## 11. Related Protocols
 
 - **FIMP0V3**: the envelope, the `GAME` ordinal, message signing and receive checks ([FIMP0V3_FIMP](FIMP0V3_FIMP.md)).
+- **FIMP2V3**: Rooms, their symkey, membership check and DOCK ([FIMP2V3_Room](FIMP2V3_Room.md)).
 - **FIMP3V3**: Squares, their membership check and DOCK ([FIMP3V3_Square](FIMP3V3_Square.md)).
 - **FAPI13V1 (DOCK)**: storage, forwarding and `createTime`.

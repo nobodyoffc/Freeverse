@@ -9,7 +9,7 @@
 |Status|Draft|
 |Author|C_armX|
 |Created|2026-09-17|
-|Updated|2026-09-17|
+|Updated|2026-12-26|
 |PID|92c883fa30a20c06ef679a449ffa199079e9251b4273adc17ccd8e950b08a4d1|
 
 ## Contents
@@ -196,7 +196,7 @@ Every Room chat message is encrypted under the current symkey. The wire envelope
 |Field|Value|
 |---|---|
 |`type`|`ROOM`|
-|`contentType`|the user content type (`TEXT`, `STREAM`, `VOICE`, `HAT`, `REACTION`, `EDIT`, `DELETE`, `FORWARD`)|
+|`contentType`|the user content type (`TEXT`, `STREAM`, `VOICE`, `HAT`, `REACTION`, `EDIT`, `DELETE`, `FORWARD`, `GAME`)|
 |`senderId`|sender FID|
 |`targetId`|`roomId`|
 |`timestamp`|ms since epoch|
@@ -204,6 +204,8 @@ Every Room chat message is encrypted under the current symkey. The wire envelope
 |`FLAG_BODY_SEALED`|set|
 |`symkeyVersion`|the version of the symkey that sealed `body`|
 |`replyToId`, `threadId`|optional|
+
+`GAME` carries games played in the Room and is defined in FIMP6.
 
 Receivers decrypt using the symkey for the cited `symkeyVersion`. If the symkey is unknown, see §5.2.
 
@@ -582,6 +584,7 @@ Wire-incompatible changes require a new version number.
 
 - **FIMP0V3** -- Foundational rules, the `ImMessage` envelope, body framing, payload sizing, and the envelope signature and receive checks ([FIMP0V3_FIMP](FIMP0V3_FIMP.md)).
 - **FIMP1V3** -- P2P mode (used as the carrier for ROOM_INFO, ROOM_LEAVE, SYMKEY, MEMBERS, REQUEST/RESPONSE, and the source of their sealing rules).
+- **FIMP6V1** -- Games in a Room (`GAME`), and how they use its DOCK's clock ([FIMP6V1_Game](FIMP6V1_Game.md)).
 - **FIMP4V3** -- Team mode (analogous closed-group semantics, but with on-chain membership).
 - **FAPI13V1** -- DOCK store-and-forward; in particular storing one item under `recipients = [<roomId>]` for every member to fetch.
 - **FAPI12V1** -- DISK service for HISTORY files.
