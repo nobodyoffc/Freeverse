@@ -34,25 +34,26 @@
 - [5. Gomoku](#5-gomoku)
 - [6. Chess](#6-chess)
 - [7. Xiangqi](#7-xiangqi)
-- [8. DOCK Use](#8-dock-use)
-- [9. Client Behaviour](#9-client-behaviour)
-- [10. Test Vectors](#10-test-vectors)
-- [11. Security Considerations](#11-security-considerations)
-- [12. Versioning](#12-versioning)
-- [13. Related Protocols](#13-related-protocols)
+- [8. Go](#8-go)
+- [9. DOCK Use](#9-dock-use)
+- [10. Client Behaviour](#10-client-behaviour)
+- [11. Test Vectors](#11-test-vectors)
+- [12. Security Considerations](#12-security-considerations)
+- [13. Versioning](#13-versioning)
+- [14. Related Protocols](#14-related-protocols)
 
 ---
 
 ## Abstract
 
-FIMP6V1 defines small turn-based games played in a Square (FIMP3) or a Room (FIMP2). Two members play; every other member can watch, chat and show support for a side. A game is a series of signed FIMP messages of the content type `GAME`, stored on that chat's DOCK. There is no game server and no transaction: each client replays the same messages in the DOCK's order and reaches the same state. Version 1 defines three games: Gomoku, Chess and Xiangqi.
+FIMP6V1 defines small turn-based games played in a Square (FIMP3) or a Room (FIMP2). Two members play; every other member can watch, chat and show support for a side. A game is a series of signed FIMP messages of the content type `GAME`, stored on that chat's DOCK. There is no game server and no transaction: each client replays the same messages in the DOCK's order and reaches the same state. Version 1 defines four games: Gomoku, Chess, Xiangqi and Go, the last on two sizes of board.
 
 ## 1. Overview
 
 - **Two kinds of chat.** A Square's games are public: its messages are signed but not encrypted, and anyone who holds them can verify a game. A Room's games are sealed with its symkey, for its members only. **The chat** below means the Square or Room a game is played in. Games are not defined for Teams or P2P.
-- **Replayed, not reported.** No message says who won. A client takes a chat's `GAME` messages, orders them (§3) and applies the rules of §4 and of the game (§5-§7). A message that breaks a rule is ignored.
+- **Replayed, not reported.** No message says who won. A client takes a chat's `GAME` messages, orders them (§3) and applies the rules of §4 and of the game (§5-§8). A message that breaks a rule is ignored.
 - **Ordered by the DOCK.** "First", "late" and "in time" are decided by when the chat's DOCK stored a message, never by the sender's `timestamp`.
-- **Nothing at stake.** The protocol has no bets, points, prizes or rankings. Its trust in the DOCK's clock (§11) is acceptable only because of that.
+- **Nothing at stake.** The protocol has no bets, points, prizes or rankings. Its trust in the DOCK's clock (§12) is acceptable only because of that.
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in RFC 2119.
 
@@ -80,7 +81,7 @@ It MUST NOT be sent with any other `type`. A receiver MUST ignore a Room's `GAME
 
 |Field|Type|Meaning|
 |---|---|---|
-|`game`|string|The game. `"gomoku"`, `"chess"` or `"xiangqi"`.|
+|`game`|string|The game. `"gomoku"`, `"chess"`, `"xiangqi"`, `"go9"` or `"go19"`.|
 |`v`|integer|Version of that game's rules: `1`.|
 |`op`|string|The operation, §2.3.|
 |`gameId`|string|`<challenger FID>.<16 lowercase hex digits>`; the digits are 8 random bytes.|
@@ -96,10 +97,13 @@ It MUST NOT be sent with any other `type`. A receiver MUST ignore a Room's `GAME
 |`RESIGN`|either player|--|The other player wins.|
 |`DRAW`|either player|`n`: integer, the number of moves played so far|Offers a draw, or agrees to the one offered (§4.7).|
 |`DECLINE`|the player offered a draw|`n`: integer, the number of moves played so far|Turns the offer down (§4.7).|
+|`MARK`|in Go, the player to move|`n`: integer, the number of moves played so far; `dead`: string, points|Says which stones are dead (§8.2).|
+|`AGREE`|in Go, the other player|`n`: integer, the number of moves played so far|Accepts the marking and ends the game (§8.2).|
+|`DISPUTE`|in Go, the other player|`n`: integer, the number of moves played so far|Refuses the marking (§8.2).|
 |`CLAIM`|the player waiting|`n`: integer, the number of moves played so far|Wins because the other player ran out of time.|
 |`SUPPORT`|a member who is not playing|`side`: `FIRST` or `SECOND`|Shows support for a side.|
 
-**The first player** is the one who moves first: black in Gomoku, white in Chess, red in Xiangqi. The other is the second.
+**The first player** is the one who moves first: black in Gomoku and Go, white in Chess, red in Xiangqi. The other is the second.
 
 For example:
 
@@ -128,7 +132,8 @@ For a known `game` and `v`, it MUST also ignore a message:
 10. in which any field of §2.3 has the wrong type, even one its `op` does not use;
 11. that lacks a required field of its `op`, or gives one of its `op`'s fields a value not listed;
 12. that is a `CHALLENGE` whose `to` is the challenger;
-13. that is a `MOVE` whose `moves` is not a legal list for the game (§5-§7), or a `CLAIM`, `DRAW` or `DECLINE` whose `n` is more than the game's longest list.
+13. that is a `MOVE` whose `moves` is not a legal list for the game (§5-§8), or a `CLAIM`, `DRAW`, `DECLINE`, `MARK`, `AGREE` or `DISPUTE` whose `n` is more than the game's longest list;
+14. that is a `MARK`, `AGREE` or `DISPUTE` for a game other than Go, or a `MARK` whose `dead` is not a list of points as §8.2 defines.
 
 A field that is JSON `null` counts as absent, and so does an empty `to`. Unknown fields are ignored.
 
@@ -174,13 +179,13 @@ The last `MOVE` of each player together prove every move of the game, even after
 1. A player has **2 minutes** (`LIVE`) or **24 hours** (`SLOW`) for each move, counted from the time of the previous position, or of the `ACCEPT` for the first move.
 2. Running out of time does not end a game by itself. A late move counts if it is stored before a valid `CLAIM`.
 3. A `CLAIM` is valid if its sender is the player who is waiting, its `n` equals the number of moves accepted so far, and it is stored after the time ran out. Any other claim is ignored.
-4. A game with no accepted move, resignation or claim for **7 days** is abandoned and has no winner. Later messages for it are ignored.
+4. A game with no accepted move, marking (§8.2), resignation or claim for **7 days** is abandoned and has no winner. Later messages for it are ignored.
 
 A client cannot read the DOCK's clock directly. It SHOULD estimate it from the items it fetches -- each was stored before it arrived, and the client's own were stored after it sent them -- and SHOULD offer to claim only some seconds after the deadline by that estimate.
 
 ### 4.4. Ending
 
-A game ends by the first of: a win or a draw on the board, which each client works out for itself; a draw both players agreed to (§4.7); a `RESIGN` from either player; a valid `CLAIM`. Nothing after that changes the game, its supporters included.
+A game ends by the first of: a win or a draw on the board, which each client works out for itself; a draw both players agreed to (§4.7); a count both agreed to in Go (§8.2); a `RESIGN` from either player; a valid `CLAIM`. Nothing after that changes the game, its supporters included.
 
 ### 4.5. Support
 
@@ -199,6 +204,7 @@ A rematch is a new `CHALLENGE`, with a new `gameId`, `to` set to the opponent, a
 3. When both players' offers stand, the game ends in a draw.
 4. A `DECLINE` counts while the other player's offer stands, whoever's turn it is, if its `n` equals the number of moves accepted so far. It ends that offer. Until another move is accepted, a further `DRAW` from the player declined is ignored, unless it agrees to an offer of the other player's.
 5. Neither a `DRAW` nor a `DECLINE` changes the clock or puts off abandonment.
+6. Go has no draw offers: a `DRAW` in it is ignored.
 
 ## 5. Gomoku
 
@@ -246,23 +252,52 @@ If several ends apply after one move, the first counts, in the order: checkmate,
 
 If several ends apply after one move, the first counts, in the order: no legal move, then 1 to 4. A list is **legal** as in §6, and the longest is 800 moves.
 
-## 8. DOCK Use
+## 8. Go
+
+`game = "go9"` on a board of 9 × 9, `game = "go19"` on 19 × 19, `v = 1`. The rules are the same. The first player has black.
+
+### 8.1. Play
+
+- `moves` has two letters per move, column then row, each from `a`; column `a` is leftmost and row `a` is at the top. **`tt` is a pass**, on either board, and is always allowed.
+- A **chain** is a stone with all stones of its colour connected to it along the lines. Its **liberties** are the empty points beside it.
+- A stone is put on an empty point. Chains of the opponent left without a liberty are then taken off. After that, the chain of the new stone MUST have a liberty.
+- The board after a stone MUST NOT be the same as after any earlier move, or as the empty board at the start, whoever was to move.
+- A **pause** is two passes in a row. A pass belongs to one pause only: after a pause, two more passes make the next one.
+- The **second pause** ends the game on the board. It is counted (§8.3) with every stone alive.
+- A list of 800 moves that does not end the game so is a draw. A list is **legal** as in §6, and the longest is 800 moves.
+
+### 8.2. Marking the Dead Stones
+
+These apply only while the list ends with the **first** pause, and only to messages whose `n` equals the number of moves accepted so far.
+
+1. The player to move MAY send a `MARK`. `dead` lists the points of the stones that player takes for dead, ordered by row, then by column, each once; `""` means none. It MUST be ignored if it names an empty point or only a part of a chain, or if there has been a `MARK` in this position already.
+2. While the marking stands, the **other** player is waited for. That player may send `AGREE`, which ends the game with the count of §8.3, or `DISPUTE`, after which the marker is to move again and nobody can mark in this position.
+3. The time of a `MARK` or `DISPUTE` starts the clock of §4.3 again. For a `CLAIM`, the player waiting is the one who is not waited for.
+4. The player to move MAY make a move instead of marking, or after a `DISPUTE`; a `MOVE` that is accepted ends the marking.
+
+No player can hold up the end this way. One who disagrees plays on and takes the stones in question, which costs no points when counting by area, and the next pause ends the game.
+
+### 8.3. The Count
+
+The dead stones are taken off. Each player has one point for every stone of theirs on the board, and for every empty point from which only stones of theirs can be reached along empty points. The second player has 7.5 points more. The player with more points wins.
+
+## 9. DOCK Use
 
 `GAME` messages are posted and fetched as FIMP3 §6 and FIMP2 §6 define: `recipients` holds the `squareId` or `roomId`, `dataType = "IM"`, on the chat's advertised DOCK. A sender MUST NOT fall back to its own DOCK when the chat's cannot be resolved, as the message would never count. Each operation is one paid `dock.put`, almost always of under 1 KB, paid by its sender.
 
 A `SLOW` game can outlast the default storage of 7 days, and without its `CHALLENGE` and `ACCEPT` it cannot be shown. For those two messages of a `SLOW` game, a client SHOULD ask for 30 days (`maxDays`) if the DOCK allows it.
 
-## 9. Client Behaviour
+## 10. Client Behaviour
 
 - **Notifications.** A client SHOULD notify members only of a new `CHALLENGE`, and the two players when it becomes their turn.
 - **Published keys.** A client SHOULD NOT offer play or support to an FID whose private key is public, since anyone can sign as it.
 - **Older clients** drop `GAME` silently. While they are common, a client MAY post, with each `CHALLENGE`, a `TEXT` whose `threadId` is the `gameId`, asking readers to update. A client that knows `GAME` hides a `TEXT` whose `threadId` is a valid `gameId`.
 
-## 10. Test Vectors
+## 11. Test Vectors
 
-`gameVectors.json` holds 118 cases, each a set of items and the games they must give: wins in every direction, six in a row, a full board, two accepts, conflicting moves, gaps, replays, late moves, early claims, changed support, draw offers and their refusal, a forged `gameId` and malformed content. `gameRules.json` tests the rules of Chess and Xiangqi: how many sequences of legal moves 18 known positions have, and 58 whole games with their ends. FC-AJDK (Java) and FCDomain (Swift) check both files. An implementation MUST reproduce every case.
+`gameVectors.json` holds 152 cases, each a set of items and the games they must give: wins in every direction, six in a row, a full board, two accepts, conflicting moves, gaps, replays, late moves, early claims, changed support, draw offers and their refusal, marking in Go, a forged `gameId` and malformed content. `gameRules.json` tests the rules of Chess and Xiangqi: how many sequences of legal moves 18 known positions have, and 58 whole games with their ends. For Go it holds 17 whole games made with another implementation: every legal move, the last board, and the count. FC-AJDK (Java) checks both files; FCDomain (Swift) checks them as they were before Go. An implementation MUST reproduce every case.
 
-## 11. Security Considerations
+## 12. Security Considerations
 
 1. **Forged moves.** Every move is signed by the player who made it (§4.2), and nobody can open a game in another FID's name (§4.1).
 2. **The DOCK operator** can delay, drop or reorder messages, or misstate `createTime`, and so decide who accepted first or who ran out of time. It cannot forge a move. Applications MUST NOT attach value to a result on the strength of this protocol alone.
@@ -271,19 +306,20 @@ A `SLOW` game can outlast the default storage of 7 days, and without its `CHALLE
 5. **Replay.** Anyone can store a signed message again. Only its earliest item counts (§3).
 6. **Flooding.** Storing a message costs its sender, non-members' messages are discarded, content is limited to 4096 bytes, and held lists are limited to 8 for each player.
 7. **Collusion.** One person may own both players' FIDs. The protocol cannot detect it, which is another reason for having no reward.
-8. **Privacy.** A game in a Square is public: who plays whom, when, and who supports whom. A Room's moves are readable by its members only, but its DOCK sees that `GAME` messages are sent, by whom and when. The `TEXT` of §9 also shows it the `gameId`, in `threadId`.
+8. **Privacy.** A game in a Square is public: who plays whom, when, and who supports whom. A Room's moves are readable by its members only, but its DOCK sees that `GAME` messages are sent, by whom and when. The `TEXT` of §10 also shows it the `gameId`, in `threadId`.
 
-## 12. Versioning
+## 13. Versioning
 
 |Version|Date|Changes|
 |---|---|---|
 |1|2026-12-25|Initial specification: the `GAME` content type, order and time, challenges, moves, the clock, support, and Gomoku.|
-|1|2026-12-26|Still a draft: games in Rooms (§2.1, §3, §8).|
+|1|2026-12-26|Still a draft: games in Rooms (§2.1, §3, §9).|
 |1|2026-12-26|Still a draft: Chess and Xiangqi (§6, §7) and draw offers, which can be declined (§4.7). `black` became `first`, and `BLACK` and `WHITE` became `FIRST` and `SECOND`. Content may be 4096 bytes.|
+|1|2026-12-26|Still a draft: Go (§8), with `MARK`, `AGREE` and `DISPUTE`. Later sections moved by one.|
 
 A new game is added by defining a new `game` value, and a change to a game's rules by raising its `v`. Neither changes the version of this protocol, as long as §2.5 is kept.
 
-## 13. Related Protocols
+## 14. Related Protocols
 
 - **FIMP0V3**: the envelope, the `GAME` ordinal, message signing and receive checks ([FIMP0V3_FIMP](FIMP0V3_FIMP.md)).
 - **FIMP2V3**: Rooms, their symkey, membership check and DOCK ([FIMP2V3_Room](FIMP2V3_Room.md)).
