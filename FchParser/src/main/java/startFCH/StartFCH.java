@@ -65,6 +65,7 @@ public class StartFCH {
         menu.add("Restart from interruption", () -> handleRestart(br, esClient, settings));
         menu.add("Manually start from a height", () -> handleManualStart(br, esClient, settings));
         menu.add("Repair Freer balances", () -> handleRepairFreers(br, esClient));
+        menu.add("Repair spent coins' birth blocks", () -> handleRepairBirthBlocks(br, esClient));
         menu.add("Settings", () -> settings.setting(br, null));
 
         menu.showAndSelect(br);
@@ -78,6 +79,21 @@ public class StartFCH {
             new writeEs.FreerRepairer().repair(esClient);
         } catch (Exception e) {
             log.error("Freer repair failed. It can be run again.", e);
+        }
+    }
+
+    private static void handleRepairBirthBlocks(BufferedReader br, ElasticsearchClient esClient) {
+        try {
+            System.out.println("Set each spent coin's birthBlockId to the block at its birthHeight where it was");
+            System.out.println("overwritten with its spending block. Only that field changes.");
+            System.out.println("Stop any other running FchParser first. Start from birth height (Enter for 0):");
+            String line = br.readLine();
+            long from = line == null || line.isBlank() ? 0 : Long.parseLong(line.trim());
+            System.out.println("Repair from height " + from + "? y or n:");
+            if (!"y".equals(br.readLine())) return;
+            new writeEs.BirthBlockRepairer().repair(esClient, from);
+        } catch (Exception e) {
+            log.error("Birth block repair failed. It can be run again from the last height it printed.", e);
         }
     }
 
