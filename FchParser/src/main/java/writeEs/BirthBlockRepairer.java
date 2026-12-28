@@ -70,7 +70,7 @@ public class BirthBlockRepairer {
                 }, Cash.class);
                 List<Hit<Cash>> hits = result.hits().hits();
                 if (hits.isEmpty()) break;
-                if (blocks == null) blocks = blockIds(esClient, start, end);
+                if (blocks == null) blocks = blockIds(esClient, start, end, top);
                 fixed += rewrite(esClient, hits, blocks);
                 if (hits.size() < PAGE) break;
                 after = hits.get(hits.size() - 1).sort();
@@ -111,20 +111,76 @@ public class BirthBlockRepairer {
         return n;
     }
 
-    /** The main chain's block hash at each height of the window; every height must be present once. */
-    private Map<Long, String> blockIds(ElasticsearchClient esClient, long start, long end) throws IOException {
-        SearchResponse<Block> result = esClient.search(s -> s
-                .index(IndicesNames.BLOCK)
-                .size((int) (end - start + 2))
-                .query(q -> q.range(r -> r.field(HEIGHT).gte(JsonData.of(start)).lte(JsonData.of(end)))), Block.class);
-        Map<Long, String> ids = new HashMap<>();
-        for (Hit<Block> hit : result.hits().hits()) {
-            Block b = hit.source();
-            if (b == null || b.getHeight() == null || b.getId() == null) continue;
-            if (ids.put(b.getHeight(), b.getId()) != null) throw new IOException("Two blocks at height " + b.getHeight());
+    /**
+     * The main chain's block hash at each height of the window. A height can hold a leftover orphan
+     * as well as its main-chain block, so the chain is followed down by previous-block links from the
+     * first height above the window that holds a single block (or from the top). Every height must
+     * resolve to exactly one block.
+     */
+    private Map<Long, String> blockIds(ElasticsearchClient esClient, long start, long end, long top) throws IOException {
+        for (long extra = 16; ; extra *= 4) {
+            long last = Math.min(top, end + extra);
+            Map<Long, List<Block>> byHeight = blocksAt(esClient, start, last);
+            long anchor = -1;
+            for (long h = last; h >= end; h--) {
+                List<Block> at = byHeight.get(h);
+                if (at != null && at.size() == 1) { anchor = h; break; }
+            }
+            if (anchor < 0) {
+                if (last == top) throw new IOException("No single block at any height from " + end + " to the top " + top);
+                continue;
+            }
+            Map<Long, String> ids = new HashMap<>();
+            Block next = byHeight.get(anchor).get(0);
+            for (long h = anchor - 1; h >= start; h--) {
+                List<Block> at = byHeight.get(h);
+                if (at == null || at.isEmpty()) throw new IOException("No block at height " + h + " in the block index");
+                Block chosen = null;
+                for (Block b : at) {
+                    if (b.getId().equals(next.getPreId())) {
+                        if (chosen != null) throw new IOException("Two blocks with one id at height " + h);
+                        chosen = b;
+                    }
+                }
+                if (chosen == null) throw new IOException("No block at height " + h + " is the previous block of " + next.getId());
+                if (at.size() > 1) {
+                    for (Block b : at) if (b != chosen) {
+                        System.out.println("Height " + h + ": skipping orphan block " + b.getId() + " in the block index.");
+                        log.warn("Height {}: orphan block {} in the block index; main chain {}.", h, b.getId(), chosen.getId());
+                    }
+                }
+                if (h <= end) ids.put(h, chosen.getId());
+                next = chosen;
+            }
+            if (anchor == end) ids.put(end, byHeight.get(end).get(0).getId());
+            if (ids.size() != end - start + 1) throw new IOException("Blocks " + start + " to " + end + " did not resolve");
+            return ids;
         }
-        if (ids.size() != end - start + 1) throw new IOException("Blocks " + start + " to " + end + " are incomplete in the block index");
-        return ids;
+    }
+
+    private Map<Long, List<Block>> blocksAt(ElasticsearchClient esClient, long start, long last) throws IOException {
+        Map<Long, List<Block>> byHeight = new HashMap<>();
+        List<FieldValue> after = null;
+        while (true) {
+            final List<FieldValue> cursor = after;
+            SearchResponse<Block> result = esClient.search(s -> {
+                s.index(IndicesNames.BLOCK)
+                        .size(PAGE)
+                        .query(q -> q.range(r -> r.field(HEIGHT).gte(JsonData.of(start)).lte(JsonData.of(last))))
+                        .sort(so -> so.field(f -> f.field(HEIGHT).order(SortOrder.Asc)))
+                        .sort(so -> so.field(f -> f.field(ID).order(SortOrder.Asc)));
+                if (cursor != null) s.searchAfter(cursor);
+                return s;
+            }, Block.class);
+            List<Hit<Block>> hits = result.hits().hits();
+            for (Hit<Block> hit : hits) {
+                Block b = hit.source();
+                if (b == null || b.getHeight() == null || b.getId() == null) continue;
+                byHeight.computeIfAbsent(b.getHeight(), k -> new java.util.ArrayList<>()).add(b);
+            }
+            if (hits.size() < PAGE) return byHeight;
+            after = hits.get(hits.size() - 1).sort();
+        }
     }
 
     private long topHeight(ElasticsearchClient esClient) throws IOException {
