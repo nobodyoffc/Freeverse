@@ -163,6 +163,18 @@ public interface FapiComponent {
     default boolean supportsAsync() {
         return false;
     }
+
+    /**
+     * Whether this request costs the caller nothing: the server neither checks the balance nor
+     * charges it. For calls a component must answer for everyone, such as its health, or for
+     * peers it serves as part of its own business. The default charges every request.
+     *
+     * @param api    the full API name, such as {@code swap.dealers}
+     * @param peerId the caller's FID, authenticated by FUDP
+     */
+    default boolean isFree(String api, String peerId) {
+        return false;
+    }
     
     /**
      * 关闭组件，释放资源

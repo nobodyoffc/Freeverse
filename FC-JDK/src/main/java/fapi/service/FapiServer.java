@@ -904,8 +904,11 @@ public class FapiServer implements NodeEventListener {
                 return;
             }
             
+            // A component may answer some calls for free: no balance check, no charge.
+            boolean free = component.isFree(fapiRequest.getApi(), peerId);
+
             // 预校验费用
-            if (balanceManager != null) {
+            if (balanceManager != null && !free) {
                 // 估算响应大小：如果有二进制数据用实际大小，否则假设最小响应 1KB
                 long estimatedResponseSize = (upload != null && upload.length() > 0) ? upload.length() : 1024;
                 long estimatedFee = balanceManager.estimateFee(requestSize, estimatedResponseSize);
@@ -960,7 +963,7 @@ public class FapiServer implements NodeEventListener {
                     long totalResponseSize = headerBytes.length + streamSize;
                     
                     // 计算并收费
-                    if (balanceManager != null && fapiResponse.isSuccess()) {
+                    if (balanceManager != null && fapiResponse.isSuccess() && !free) {
                         String requestKey = fapiRequest.getId() != null ? fapiRequest.getId() : 
                             peerId + ":" + requestId + ":" + System.currentTimeMillis();
                         String via = fapiRequest.getVia();
@@ -1004,7 +1007,7 @@ public class FapiServer implements NodeEventListener {
                     byte[] responseData = UnifiedCodec.encodeResponse(unifiedResponse);
                     
                     // 计算并收费（基于实际请求和响应大小）
-                    if (balanceManager != null && fapiResponse.isSuccess()) {
+                    if (balanceManager != null && fapiResponse.isSuccess() && !free) {
                         String requestKey = fapiRequest.getId() != null ? fapiRequest.getId() : 
                             peerId + ":" + requestId + ":" + System.currentTimeMillis();
                         String via = fapiRequest.getVia();
