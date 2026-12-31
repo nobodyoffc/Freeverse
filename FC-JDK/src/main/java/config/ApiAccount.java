@@ -207,9 +207,9 @@ public class ApiAccount {
         }
 
         naSaRpcClient.setBestBlockId(blockchainInfo.getBestblockhash());
-        naSaRpcClient.setBestHeight(blockchainInfo.getBlocks()-1);
+        naSaRpcClient.setBestHeight(blockchainInfo.getBlocks());
 ;
-        this.bestHeight = blockchainInfo.getBlocks()-1;
+        this.bestHeight = blockchainInfo.getBlocks();
         this.bestBlockId = blockchainInfo.getBestblockhash();
         this.client = naSaRpcClient;
 

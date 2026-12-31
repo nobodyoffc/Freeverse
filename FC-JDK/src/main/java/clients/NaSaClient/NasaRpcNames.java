@@ -16,6 +16,7 @@ public class NasaRpcNames {
     public static final String GETTRANSACTION = "gettransaction";
     public static final String LISTSINCEBLOCK = "listsinceblock";
     public static final String LISTUNSPENT = "listunspent";
+    public static final String LISTCASHES = "listcashes";
     public static final String SENDRAWTRANSACTION = "sendrawtransaction";
     public static final String DECODERAWTRANSACTION = "decoderawtransaction";
     public static final String GETPEERINFO = "getpeerinfo";
