@@ -105,7 +105,6 @@ public class ListCashesTest {
         assertEquals(FID, c.getOwner());
         assertEquals(2_525_303_131_270L, c.getValue());
         assertEquals("76a9", c.getLockScript());
-        assertEquals("coinbase", c.getIssuer());
         assertEquals(id(1001), c.getBirthTxId());
         assertEquals(0, c.getBirthIndex());
         assertEquals(50L, c.getBirthHeight());
@@ -234,9 +233,64 @@ public class ListCashesTest {
 
     @Test
     void anAddressGivenTwiceIsAskedOnce() {
-        methods.put("listcashes", p -> page("b", null, List.of(cash(1, 10))));
-        List<Cash> cashes = CashManager.getAllCashListByFids(List.of(FID, FID), true, null, 100, null, null, null, node, null);
-        assertEquals(List.of(id(1)), ids(cashes));
+        methods.put("listcashes", p -> page("aa", null, List.of(cash(1, 10))));
+        assertEquals(List.of(id(1)), ids(byFids(null, FID, FID)));
+    }
+
+    private List<Cash> byFids(Long sinceHeight, String... fids) {
+        return CashManager.getAllCashListByFids(List.of(fids), true, sinceHeight, 100, null, null, null, node, null);
+    }
+
+    @Test
+    void severalAddressesAreListedAtTheSameBlock() {
+        // The block "new" spends cash 1 of A and pays cash 2 to B. It comes after A was listed.
+        String[] best = {"old"};
+        methods.put("getblockchaininfo", p -> Map.of("blocks", best[0].equals("old") ? 101 : 102, "bestblockhash", best[0]));
+        methods.put("listcashes", p -> {
+            boolean a = p.get(0).getAsString().equals("A");
+            Object result = page(best[0], null, best[0].equals("old") ? (a ? List.of(cash(1, 10)) : List.of())
+                    : (a ? List.of() : List.of(cash(2, 10))));
+            if (a) best[0] = "new";
+            return result;
+        });
+        assertEquals(List.of(id(2)), ids(byFids(null, "A", "B")));
+        assertEquals("new", node.getBestBlockId());
+    }
+
+    @Test
+    void severalAddressesFromAWalletAreListedAtTheSameBlock() {
+        String[] best = {"old"};
+        methods.put("getblockchaininfo", p -> Map.of("blocks", 101, "bestblockhash", best[0]));
+        methods.put("listunspent", p -> {
+            boolean a = p.get(2).getAsJsonArray().get(0).getAsString().equals("A");
+            boolean old = best[0].equals("old");
+            if (!a) best[0] = "new";
+            return a == old ? List.of(Map.of("txid", id(a ? 1 : 2), "vout", 0, "address", "x", "amount", 1, "confirmations", 1)) : List.of();
+        });
+        // B is asked while the block arrives, so the first answers do not fit together.
+        List<Cash> cashes = byFids(null, "A", "B");
+        assertEquals(List.of(id(2)), cashes.stream().map(Cash::getBirthTxId).toList());
+    }
+
+    @Test
+    void oneFailedAddressFailsAll() {
+        methods.put("listcashes", p -> p.get(0).getAsString().equals("A") ? page("aa", null, List.of(cash(1, 10))) : new RpcError(-5, "Invalid address"));
+        assertNull(byFids(null, "A", "B"));
+        methods.remove("getblockchaininfo");
+        assertNull(byFids(null, "A"));
+    }
+
+    @Test
+    void onlyCashesSinceAHeight() {
+        methods.put("listcashes", p -> page("aa", null, List.of(cash(1, 10), cash(2, 20, "birthHeight", 51))));
+        assertEquals(List.of(id(2)), ids(byFids(50L, FID)));
+    }
+
+    @Test
+    void theNodeDecidesWhatIsMature() {
+        String lock = "76a914" + Hex.toHex(KeyTools.addrToHash160(FID)) + "88ac";
+        methods.put("listcashes", p -> page("b", null, List.of(cash(1, 300_000_000L, "coinbase", true, "lockScript", lock))));
+        assertNotNull(Wallet.makeTx(KEY, null, new ArrayList<>(List.of(new Cash(KeyTools.prikeyToFid(OTHER_KEY), 1.0))), null, 0, 100, null, null, node));
     }
 
     private static byte[] reverse(byte[] b) {

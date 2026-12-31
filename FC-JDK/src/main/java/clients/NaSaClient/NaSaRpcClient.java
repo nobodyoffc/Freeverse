@@ -1394,7 +1394,6 @@ public class NaSaRpcClient {
         String owner;
         long value;
         String lockScript;
-        boolean coinbase;
         String birthTxId;
         int birthIndex;
         Long birthHeight;
@@ -1411,8 +1410,8 @@ public class NaSaRpcClient {
             cash.setOwner(owner);
             cash.setValue(value);
             cash.setLockScript(lockScript);
-            // The node does not know other issuers.
-            if (coinbase) cash.setIssuer(Constants.COINBASE);
+            // No issuer, not even for a coinbase: the wallet would apply its own maturity to it, which is not
+            // the one of the node on every chain. The node has already checked it.
             cash.setBirthTxId(birthTxId);
             cash.setBirthIndex(birthIndex);
             cash.setBirthHeight(birthHeight);

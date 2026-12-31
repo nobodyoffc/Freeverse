@@ -1323,6 +1323,8 @@ public class CashManager extends Manager<Cash> {
         System.out.println("Updated "+ total + " cashes.");
     }
 
+    /** The cashes of several addresses, or null if only a node was left to ask and it did not answer for all of them. */
+    @Nullable
     public static List<Cash> getAllCashListByFids(List<String> fids, Boolean valid, Long sinceHeight, int size, ArrayList<Sort> sortList, List<String> last, ApipClient apipClient, NaSaRpcClient nasaClient, ElasticsearchClient esClient) {
         if (fids == null || fids.isEmpty()) {
             return new ArrayList<>();
@@ -1365,13 +1367,10 @@ public class CashManager extends Manager<Cash> {
 
         // Try NASA client last
         if (nasaClient != null) {
-            List<Cash> cashList = new ArrayList<>();
-            // Each address once: its cashes must not be counted twice.
-            for (String fid : new LinkedHashSet<>(fids)) {
-                ReplyBody replier = getCashListFromNasaNode(fid, "1", true, nasaClient);
-                if (replier.getCode() == 0 && replier.getData() != null) cashList.addAll((List<Cash>) replier.getData());
-                else log.error("Error getting the cashes of {} from the node: {}", fid, replier.getMessage());
-            }
+            List<Cash> cashList = getCashListByFidsFromNasaNode(fids, nasaClient);
+            // A cash of the node is valid, so its last height is its birth.
+            if (cashList != null && sinceHeight != null)
+                cashList.removeIf(cash -> cash.getBirthHeight() != null && cash.getBirthHeight() <= sinceHeight);
             return cashList;
         }
 
@@ -1815,6 +1814,48 @@ public class CashManager extends Manager<Cash> {
         replyBody.set0Success();
         replyBody.setData(cashList);
         return replyBody;
+    }
+
+    /**
+     * The spendable confirmed cashes of several addresses, all at the same block: otherwise a payment between two
+     * of them could be counted on both sides. Null if the node does not answer for every address.
+     */
+    @Nullable
+    private static List<Cash> getCashListByFidsFromNasaNode(List<String> fids, NaSaRpcClient nasaClient) {
+        // Its own client: nobody else changes the best block of this one meanwhile.
+        NaSaRpcClient node = new NaSaRpcClient(nasaClient.getUrl(), nasaClient.getUsername(), nasaClient.getPassword());
+        // Blocks are a minute apart.
+        for (int attempt = 0; attempt < 5; attempt++) {
+            if (!node.freshBestBlock()) {
+                log.error("The node does not tell its best block");
+                return null;
+            }
+            String blockId = node.getBestBlockId();
+            List<Cash> cashList = new ArrayList<>();
+            boolean sameBlock = true;
+            // Each address once: its cashes must not be counted twice.
+            for (String fid : new LinkedHashSet<>(fids)) {
+                // Set again by the query. Still null if it could not read the block.
+                node.setBestBlockId(null);
+                ReplyBody replier = getCashListFromNasaNode(fid, "1", true, node);
+                if (replier.getCode() != 0 || replier.getData() == null) {
+                    log.error("Error getting the cashes of {} from the node: {}", fid, replier.getMessage());
+                    return null;
+                }
+                if (!blockId.equals(node.getBestBlockId())) {
+                    sameBlock = false;
+                    break;
+                }
+                cashList.addAll((List<Cash>) replier.getData());
+            }
+            if (sameBlock) {
+                nasaClient.setBestHeight(node.getBestHeight());
+                nasaClient.setBestBlockId(blockId);
+                return cashList;
+            }
+        }
+        log.error("New blocks kept coming while the cashes of {} addresses were listed", fids.size());
+        return null;
     }
 
     // Unconfirmed Transaction Methods
