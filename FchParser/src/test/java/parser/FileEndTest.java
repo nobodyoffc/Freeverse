@@ -82,6 +82,8 @@ class FileEndTest {
 			return found;
 		}
 	};
+	/** The bodies of all bulk requests. */
+	private final StringBuffer updates = new StringBuffer();
 	private final AtomicInteger searches = new AtomicInteger();
 	private HttpServer server;
 	private RestClient rest;
@@ -94,9 +96,18 @@ class FileEndTest {
 		server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 		server.createContext("/", exchange -> {
 			String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+			if (exchange.getRequestMethod().equals("HEAD")) {
+				exchange.getResponseHeaders().add("X-Elastic-Product", "Elasticsearch");
+				exchange.sendResponseHeaders(404, -1);
+				exchange.close();
+				return;
+			}
 			String reply;
 			if (exchange.getRequestURI().getPath().endsWith("/_bulk")) {
+				updates.append(request);
 				reply = "{\"took\":1,\"errors\":false,\"items\":[]}";
+			} else if (exchange.getRequestURI().getPath().endsWith("/_refresh")) {
+				reply = "{\"_shards\":{\"total\":1,\"successful\":1,\"failed\":0}}";
 			} else if (exchange.getRequestURI().getPath().contains("/_doc/")) {
 				reply = "{\"_index\":\"block_mark\",\"_id\":\"x\",\"_version\":1,\"result\":\"created\",\"_seq_no\":0,"
 						+ "\"_primary_term\":1,\"_shards\":{\"total\":1,\"successful\":1,\"failed\":0}}";
@@ -277,6 +288,62 @@ class FileEndTest {
 		state.setPointer(AT[5]);
 		start();
 		await(() -> state.getCurrentFile().equals("blk00001.dat") && state.getPointer() == AT[5] - AT[3]);
+		assertRunning();
+		// A restart resumes from these.
+		for (int i = 3; i < 5; i++) {
+			BlockMask mark = state.getMainById(id(i));
+			assertEquals(1, mark.get_fileOrder());
+			assertEquals(AT[i] - AT[3], mark.get_pointer());
+			String update = updates.substring(updates.indexOf(id(i))).lines().skip(1).findFirst().orElseThrow();
+			assertTrue(update.contains("\"_fileOrder\":1") && update.contains("\"_pointer\":" + (AT[i] - AT[3])), update);
+		}
+	}
+
+	/** An unknown block took the place of the best one, which went to the next file. */
+	@Test
+	void blockBeforeBestInTheNextFileIsRead() throws Exception {
+		chain(2);
+		state.removeFromMain(List.of(state.getMainById(id(4))));
+		marksAt = new int[]{AT[0], AT[1], AT[2], -1, -1};
+		write(0, concat(records(0, 2), records(4, 5)));
+		write(1, records(2, 3));
+		state.setPointer(AT[3]);
+		start();
+		await(() -> state.getCurrentFile().equals("blk00001.dat") && state.getPointer() == AT[3] - AT[2]);
+		assertTrue(state.forkContainsId(id(4)));
+		assertRunning();
+	}
+
+	/** The best block comes back at the pointer, in two parts. */
+	@Test
+	void halfWrittenBestBlockIsWaitedFor() throws Exception {
+		chain(4);
+		write(0, records(0, 3));
+		state.setPointer(AT[5]);
+		start();
+		Thread.sleep(1000);
+		byte[] best = records(4, 5);
+		append(0, concat(records(1, 3), Arrays.copyOf(best, 100)));
+		Thread.sleep(4000);
+		assertRunning();
+		append(0, Arrays.copyOfRange(best, 100, best.length));
+		await(() -> state.getPointer() == AT[5] + best.length);
+		assertRunning();
+	}
+
+	/** The file grows past the pointer, which is then inside a block, before the best block is back. */
+	@Test
+	void missingBestBlockIsWaitedForInsideAnotherBlock() throws Exception {
+		chain(4);
+		write(0, records(0, 3));
+		state.setPointer(AT[5]);
+		start();
+		Thread.sleep(1000);
+		append(0, records(0, 2));
+		Thread.sleep(4000);
+		assertRunning();
+		append(0, records(4, 5));
+		await(() -> state.getPointer() == AT[3] + AT[2] + AT[5] - AT[4]);
 		assertRunning();
 	}
 

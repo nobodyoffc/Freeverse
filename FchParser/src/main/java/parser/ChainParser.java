@@ -109,7 +109,8 @@ public class ChainParser {
 				// fullnode writes in order, so the region was rewritten before this block was.
 				// Unlike in the branches below, a missing best block does not stop the parse: the
 				// fullnode may have lost it in a crash and will write it again once it has downloaded it.
-				if (blockLength == BlockFileReader.FILE_END
+				// Once it is missing, whatever is at the pointer waits for it, a half written block too.
+				if (blockLength == BlockFileReader.FILE_END || missingBestVersion != null
 						|| blockRead && (waitingAtFileEnd || fileReader.isReadingTipFile())) {
 					File next = new File(state.getPath(), BlockFileUtils.getNextFile(state.getCurrentFile()));
 					List<Long> version = List.of(file.length(), file.lastModified(), next.length(), next.lastModified());
@@ -122,8 +123,7 @@ public class ChainParser {
 							BlockFileReader.seek(fis, state.getPointer());
 							continue;
 						}
-						// The rewrite can also have moved it to the next file. Then go on to that.
-						if (rewrite == RewriteCheck.UNRECOVERABLE && !isBestBlockIn(next)) {
+						if (rewrite == RewriteCheck.UNRECOVERABLE) {
 							log.warn("Best block {} (height {}) is not in {} now. Waiting for the fullnode to write it again.",
 									state.getBestHash(), state.getBestHeight(), state.getCurrentFile());
 							missingBestVersion = version;
@@ -287,7 +287,8 @@ public class ChainParser {
 	 *       fork/orphan marks whose block is no longer in the file;</li>
 	 *   <li>link any block in the rewritten region the parser has never seen;</li>
 	 *   <li>resume right after the best block's new position, or at the start of the file when
-	 *       the best block is in another one.</li>
+	 *       the best block was in another one. When the rewrite moved it to the next file, resume
+	 *       at the end of this one, from where the parse goes on to the next.</li>
 	 * </ol>
 	 * The best block can also stay in place while fork or orphan blocks after it are lost and
 	 * others written over them, so the last block read is checked too.
@@ -311,14 +312,22 @@ public class ChainParser {
 		for (BlockFileReader.BlockPosition p : walk) byId.put(p.id(), p);
 
 		BlockFileReader.BlockPosition bestNow = bestInFile ? byId.get(best.getId()) : null;
+		Map<String, BlockFileReader.BlockPosition> nextById = new HashMap<>();
 		if (bestNow == null && bestInFile) {
+			String nextFile = BlockFileUtils.getNextFile(fileName);
+			if (new File(state.getPath(), nextFile).exists())
+				for (BlockFileReader.BlockPosition p : fileReader.walkBlockFile(nextFile)) nextById.put(p.id(), p);
+		}
+		boolean bestInNext = nextById.containsKey(best.getId());
+		if (bestNow == null && bestInFile && !bestInNext) {
 			if (stopIfMissing) log.error("Best block {} (height {}) is not in {} any more. Use \"Manually start from a height\" "
 					+ "with a height whose block is still in the file.", best.getId(), best.getHeight(), fileName);
 			return RewriteCheck.UNRECOVERABLE;
 		}
 
-		long resumePointer = bestNow == null ? 0 : bestNow.offset() + bestNow.size() + 8;
-		long rewriteStart = relocateMarks(esClient, byId, bestNow == null ? 0 : bestNow.offset());
+		long resumePointer = bestInNext ? new File(state.getPath(), fileName).length()
+				: bestNow == null ? 0 : bestNow.offset() + bestNow.size() + 8;
+		long rewriteStart = Math.min(resumePointer, relocateMarks(esClient, byId, nextById));
 		linkUnseenBlocks(esClient, walk, rewriteStart, resumePointer);
 
 		state.setPointer(resumePointer);
@@ -326,13 +335,6 @@ public class ChainParser {
 		log.info("Resynced {}: rewritten region starts at {}; best block {}; resuming at pointer {}.",
 				fileName, rewriteStart, best.getId(), resumePointer);
 		return RewriteCheck.RESYNCED;
-	}
-
-	private boolean isBestBlockIn(File file) throws IOException {
-		if (!file.exists()) return false;
-		for (BlockFileReader.BlockPosition p : fileReader.walkBlockFile(file.getName()))
-			if (p.id().equals(state.getBestHash())) return true;
-		return false;
 	}
 
 	/** Whether what the parser read just before the pointer is no longer there. */
@@ -344,15 +346,19 @@ public class ChainParser {
 
 	/**
 	 * Compares the ES marks of the current file, highest offset first, with where the blocks
-	 * are now, and fixes the stale ones. Stops after {@link #REWRITE_MATCH_RUN} marks in a row
-	 * are where they were recorded: below that the fullnode did not rewrite anything.
+	 * are now, in this file or in the next, and fixes the stale ones. Stops after
+	 * {@link #REWRITE_MATCH_RUN} marks in a row are where they were recorded: below that the
+	 * fullnode did not rewrite anything.
 	 *
-	 * @return the lowest new offset of a moved block, i.e. where the rewritten region starts
+	 * @return where the rewritten region starts: after the last block that is still in place
 	 */
 	private long relocateMarks(ElasticsearchClient esClient, Map<String, BlockFileReader.BlockPosition> byId,
-							   long bestOffset) throws Exception {
+							   Map<String, BlockFileReader.BlockPosition> nextById) throws Exception {
+		// The marks written last must be found too.
+		esClient.indices().refresh(r -> r.index(BLOCK_MARK));
 		int fileOrder = fileReader.getFileOrder();
-		Map<String, Long> moved = new LinkedHashMap<>();
+		Map<String, BlockFileReader.BlockPosition> moved = new LinkedHashMap<>();
+		long rewriteStart = 0;
 		List<BlockMask> gone = new ArrayList<>();
 		int matchRun = 0;
 		List<FieldValue> after = null;
@@ -375,25 +381,30 @@ public class ChainParser {
 				if (mark == null) continue;
 				BlockFileReader.BlockPosition now = byId.get(mark.getId());
 				if (now != null && now.offset() == mark.get_pointer()) {
+					rewriteStart = Math.max(rewriteStart, now.offset() + now.size() + 8);
 					if (++matchRun >= REWRITE_MATCH_RUN) break scan;
 					continue;
 				}
 				matchRun = 0;
-				if (now != null) moved.put(mark.getId(), now.offset());
+				if (now == null) now = nextById.get(mark.getId());
+				if (now != null) moved.put(mark.getId(), now);
 				else gone.add(mark);
 			}
 			after = hits.get(hits.size() - 1).sort();
 		}
 
-		long rewriteStart = bestOffset;
 		BulkRequest.Builder br = new BulkRequest.Builder();
 		int ops = 0;
-		for (Map.Entry<String, Long> e : moved.entrySet()) {
-			long newPointer = e.getValue();
-			rewriteStart = Math.min(rewriteStart, newPointer);
+		for (Map.Entry<String, BlockFileReader.BlockPosition> e : moved.entrySet()) {
+			long newPointer = e.getValue().offset();
+			int newFileOrder = byId.containsKey(e.getKey()) ? fileOrder : fileOrder + 1;
+			if (newFileOrder == fileOrder) rewriteStart = Math.min(rewriteStart, newPointer);
 			BlockMask inMemory = state.findMark(e.getKey());
-			if (inMemory != null) inMemory.set_pointer(newPointer);
-			Map<String, Object> doc = Map.of("_pointer", newPointer);
+			if (inMemory != null) {
+				inMemory.set_fileOrder(newFileOrder);
+				inMemory.set_pointer(newPointer);
+			}
+			Map<String, Object> doc = Map.of("_fileOrder", newFileOrder, "_pointer", newPointer);
 			br.operations(op -> op.update(u -> u.index(BLOCK_MARK).id(e.getKey()).action(a -> a.doc(doc))));
 			ops++;
 		}
