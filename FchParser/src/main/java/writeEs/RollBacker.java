@@ -39,6 +39,11 @@ public class RollBacker {
 
 	public void rollback(ElasticsearchClient esClient, long lastHeight) throws Exception {
 
+		// Everything below searches. Without this, blocks written in the last second are not found:
+		// the best block can look like the one to roll back to, and nothing would be deleted.
+		esClient.indices().refresh(r -> r.index(IndicesNames.BLOCK, IndicesNames.TX, IndicesNames.CASH,
+				IndicesNames.OPRETURN, IndicesNames.FREER, IndicesNames.MULTISIG, IndicesNames.P2SH, IndicesNames.BLOCK_MARK));
+
 		Block bestBlock = EsUtils.getBestBlock(esClient);
 		if(bestBlock == null) {
 			log.warn("No best block in ES; nothing to roll back to {}.", lastHeight);
