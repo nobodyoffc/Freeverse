@@ -2,6 +2,7 @@ package fapi.rpc;
 
 import clients.NaSaClient.NaSaRpcClient;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import constants.Constants;
 import data.fchData.FchChainInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -112,7 +113,7 @@ public class RpcOperationService {
                     NaSaRpcClient.ResultEstimateSmartFee smartFeeResult = rpcClient.estimateSmartFee(nBlocks);
                     // 0 if the node has no data yet
                     if (smartFeeResult != null && smartFeeResult.getFeerate() > 0) {
-                        feeRate = smartFeeResult.getFeerate();
+                        feeRate = Math.max(smartFeeResult.getFeerate(), Constants.MIN_FEE_RATE);
                     }
                 } catch (Exception e) {
                     log.warn("estimatesmartfee failed, falling back to estimatefee: {}", e.getMessage());

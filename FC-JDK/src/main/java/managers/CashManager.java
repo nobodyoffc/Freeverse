@@ -1366,7 +1366,8 @@ public class CashManager extends Manager<Cash> {
         // Try NASA client last
         if (nasaClient != null) {
             List<Cash> cashList = new ArrayList<>();
-            for (String fid : fids) {
+            // Each address once: its cashes must not be counted twice.
+            for (String fid : new LinkedHashSet<>(fids)) {
                 ReplyBody replier = getCashListFromNasaNode(fid, "1", true, nasaClient);
                 if (replier.getCode() == 0 && replier.getData() != null) cashList.addAll((List<Cash>) replier.getData());
                 else log.error("Error getting the cashes of {} from the node: {}", fid, replier.getMessage());
@@ -1781,7 +1782,6 @@ public class CashManager extends Manager<Cash> {
         try {
             List<Cash> listed = naSaRpcClient.listCashes(fid, Long.parseLong(minConf));
             if (listed != null) {
-                naSaRpcClient.freshBestBlock();
                 ReplyBody replyBody = new ReplyBody();
                 replyBody.set0Success();
                 replyBody.setData(listed);

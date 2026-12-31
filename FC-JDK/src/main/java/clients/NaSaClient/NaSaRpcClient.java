@@ -40,7 +40,8 @@ public class NaSaRpcClient {
     public boolean freshBestBlock(){
         BlockchainInfo blockchainInfo = getBlockchainInfo();
         if(blockchainInfo==null) return false;
-        this.bestHeight = blockchainInfo.getBlocks()-1;
+        // `blocks` is the height of the best block, not a count.
+        this.bestHeight = blockchainInfo.getBlocks();
         this.bestBlockId = blockchainInfo.getBestblockhash();
         return true;
     }
@@ -286,12 +287,26 @@ public class NaSaRpcClient {
     public Double feeRate() {
         // Without parameters: the C++ node refuses a number of blocks.
         Object estimate = RpcRequest.requestRpc(url, username, password, ESTIMATE_FEE, new RpcRequest(ESTIMATE_FEE, null));
-        if (estimate instanceof Number rate && rate.doubleValue() > 0)
-            return Math.max(rate.doubleValue(), Constants.MIN_FEE_RATE);
+        Double rate = positive(estimate);
+        if (rate != null) return Math.max(rate, Constants.MIN_FEE_RATE);
         Object info = RpcRequest.requestRpc(url, username, password, GETMEMPOOLINFO, new RpcRequest(GETMEMPOOLINFO, null));
-        if (info instanceof Map<?, ?> map && map.get("mempoolminfee") instanceof Number rate)
-            return Math.max(rate.doubleValue(), Constants.MIN_FEE_RATE);
-        return null;
+        rate = info instanceof Map<?, ?> map ? positive(map.get("mempoolminfee")) : null;
+        return rate == null ? null : Math.max(rate, Constants.MIN_FEE_RATE);
+    }
+
+    /** A number, or a string of one, above 0. Null for anything else, such as the text of an RPC error. */
+    @Nullable
+    private static Double positive(Object value) {
+        double number;
+        if (value instanceof Number n) number = n.doubleValue();
+        else if (value instanceof String s) {
+            try {
+                number = Double.parseDouble(s);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        } else return null;
+        return number > 0 && Double.isFinite(number) ? number : null;
     }
 
     public ResultEstimateSmartFee estimateSmartFee(Integer nBlocks){
@@ -1323,7 +1338,8 @@ public class NaSaRpcClient {
 
     /**
      * The cashes that `fid` can spend now, from a node that has `listcashes` (freecashrust with -cashindex).
-     * Like `listunspent`, it leaves out immature ones and those that the mempool spends.
+     * Like `listunspent`, it leaves out immature ones and those that the mempool spends. The best block of
+     * this client becomes the one that the list belongs to.
      *
      * @param minConf the confirmations a cash needs. 0 adds those from transactions in the mempool that `fid`
      *                sent itself; one from somebody else may never get into a block. They have no birth height.
@@ -1355,7 +1371,11 @@ public class NaSaRpcClient {
                             && !ownTxs.computeIfAbsent(listed.birthTxId, txId -> isSentBy(txId, fid))) continue;
                     cashes.put(listed.id, listed.toCash());
                 }
-                if (page.next == null) return new ArrayList<>(cashes.values());
+                if (page.next == null) {
+                    this.bestHeight = page.bestHeight;
+                    this.bestBlockId = page.bestBlockId;
+                    return new ArrayList<>(cashes.values());
+                }
                 after = page.next;
             }
         }
@@ -1365,6 +1385,7 @@ public class NaSaRpcClient {
     private static class CashPage {
         List<ListedCash> cashes;
         String next;
+        long bestHeight;
         String bestBlockId;
     }
 

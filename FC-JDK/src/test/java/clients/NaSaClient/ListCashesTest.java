@@ -10,6 +10,7 @@ import core.crypto.KeyTools;
 import core.fch.Wallet;
 import data.fcData.ReplyBody;
 import data.fchData.Cash;
+import fapi.rpc.RpcOperationService;
 import managers.CashManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -189,6 +190,53 @@ public class ListCashesTest {
         assertNotNull(tx);
         // The input is named by its transaction, with the bytes in reverse.
         assertTrue(tx.contains(Hex.toHex(reverse(Hex.fromHex(id(1004))))), tx);
+    }
+
+    @Test
+    void theHeightIsTheOneOfTheList() throws Exception {
+        // A block came right after the list.
+        methods.put("getblockchaininfo", p -> Map.of("blocks", 102, "bestblockhash", "cc"));
+        methods.put("listcashes", p -> page("b", null, List.of(cash(1, 10))));
+        assertEquals(0, CashManager.getCashListFromNasaNode(FID, null, true, node).getCode());
+        assertEquals(101, node.getBestHeight());
+        assertEquals("b", node.getBestBlockId());
+        node.freshBestBlock();
+        assertEquals(102, node.getBestHeight());
+    }
+
+    @Test
+    void anOutputInTheBestBlockHasItsHeight() {
+        methods.put("listunspent", p -> List.of(Map.of("txid", id(1), "vout", 0, "address", FID, "scriptPubKey", "76a9", "amount", 1.5, "confirmations", 1)));
+        ReplyBody reply = CashManager.getCashListFromNasaNode(FID, null, true, node);
+        assertEquals(101L, ((List<Cash>) reply.getData()).get(0).getBirthHeight());
+    }
+
+    @Test
+    void feeRatesAsStrings() {
+        methods.put("estimatefee", p -> "0.00003");
+        assertEquals(0.00003, node.feeRate());
+        methods.put("estimatefee", p -> "NaN");
+        methods.put("getmempoolinfo", p -> Map.of("mempoolminfee", "0.00002"));
+        assertEquals(0.00002, node.feeRate());
+    }
+
+    @Test
+    void aSmartEstimateIsNotBelowTheMinimum() {
+        RpcOperationService service = new RpcOperationService(node, null);
+        methods.put("estimatesmartfee", p -> Map.of("feerate", 0.000001, "blocks", 3));
+        assertEquals(0.00001, service.estimateFee(3).getData());
+        methods.put("estimatesmartfee", p -> Map.of("feerate", 0.00004, "blocks", 3));
+        assertEquals(0.00004, service.estimateFee(3).getData());
+        methods.remove("estimatesmartfee");
+        methods.put("estimatefee", p -> 0.00003);
+        assertEquals(0.00003, service.estimateFee(3).getData());
+    }
+
+    @Test
+    void anAddressGivenTwiceIsAskedOnce() {
+        methods.put("listcashes", p -> page("b", null, List.of(cash(1, 10))));
+        List<Cash> cashes = CashManager.getAllCashListByFids(List.of(FID, FID), true, null, 100, null, null, null, node, null);
+        assertEquals(List.of(id(1)), ids(cashes));
     }
 
     private static byte[] reverse(byte[] b) {
