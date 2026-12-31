@@ -7,6 +7,7 @@ import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.SortOrder;
 
 import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
 import constants.CodeMessage;
 import constants.Constants;
 import constants.FieldNames;
@@ -17,6 +18,7 @@ import core.crypto.Hash;
 import data.feipData.ServiceType;
 import db.LocalDB;
 import data.fcData.FcEntity;
+import data.fchData.Block;
 import data.fchData.Cash;
 import data.fchData.OpReturn;
 import clients.NaSaClient.NaSaRpcClient;
@@ -45,6 +47,10 @@ import static constants.ApipApiNames.HOOK_NEW_OP_RETURN_BY_FIDS;
 
 public class WebhookManager extends Manager<WebhookManager.WebhookRequestBody> {
     private static final Logger log = LoggerFactory.getLogger(WebhookManager.class);
+    /** Not the older "lastPushHeight": it moved on although nothing was pushed. */
+    private static final String PUSHED_HEIGHT = "pushedHeight";
+    /** The subscriptions that are behind it, with their own heights. */
+    private static final String BEHIND_HEIGHTS = "behindHeights";
     private final String sid;
     private final String listenPath;
     private final ElasticsearchClient esClient;
@@ -94,24 +100,34 @@ public class WebhookManager extends Manager<WebhookManager.WebhookRequestBody> {
         pusherThread.start();
     }
 
-    public void pushWebhookData() {
-        String lastPushHeightKey = "lastPushHeight";
-        long lastPushHeight;
-        try {
-            Object lastHeightObj = localDB.getMeta(lastPushHeightKey);
-            lastPushHeight = lastHeightObj != null ? Long.parseLong(lastHeightObj.toString()) : bestHeight;
-        } catch (Exception e) {
-            log.error("Error pushing webhook data", e);
-            lastPushHeight = 0;
+    /**
+     * Push what is new since the last time. Nothing is pushed to anybody while the best height is unknown.
+     * A subscription whose data could not be read keeps its own height, and gets the rest the next time.
+     */
+    public synchronized void pushWebhookData() {
+        Long height = readBestHeight();
+        if (height == null) {
+            log.warn("No best height from APIP, ES or the node. Webhooks wait.");
+            return;
         }
+        bestHeight = height;
         checkSubscriptions();
-        updateBestHeight();
-        if (lastPushHeight < bestHeight) {
-            pushWebhooks(methodFidEndpointInfoMapMap, lastPushHeight);
-            lastPushHeight = bestHeight;
-            localDB.putMeta(lastPushHeightKey, String.valueOf(lastPushHeight));
-        }
-//        getIsRunning().set(true);
+
+        Object pushed = localDB.getMeta(PUSHED_HEIGHT);
+        // The first time there is no history to send, and to charge for.
+        long lastPushHeight = pushed == null ? bestHeight : Long.parseLong(pushed.toString());
+        Map<String, Long> behind = readBehind();
+        if (pushed != null && lastPushHeight >= bestHeight && behind.isEmpty()) return;
+
+        localDB.putMeta(BEHIND_HEIGHTS, new Gson().toJson(pushWebhooks(lastPushHeight, behind)));
+        // The best block can be lower after a rollback. What was pushed is not pushed again.
+        localDB.putMeta(PUSHED_HEIGHT, String.valueOf(Math.max(lastPushHeight, bestHeight)));
+    }
+
+    private Map<String, Long> readBehind() {
+        Object json = localDB.getMeta(BEHIND_HEIGHTS);
+        if (json == null) return new HashMap<>();
+        return new Gson().fromJson(json.toString(), new TypeToken<Map<String, Long>>() {}.getType());
     }
 
     // Subscription Management Methods
@@ -165,62 +181,56 @@ public class WebhookManager extends Manager<WebhookManager.WebhookRequestBody> {
         // Get all items from LevelDB
         Map<String, WebhookRequestBody> allItems = localDB.getItemMap();
         
-        // Group subscriptions by method
+        // Group them by method. The API stores a subscription under its hookUserId, which does not tell the method.
         for (Map.Entry<String, WebhookRequestBody> entry : allItems.entrySet()) {
-            String key = entry.getKey();
-            if (!key.contains(":")) continue;
-            
-            String[] parts = key.split(":");
-            if (parts.length != 2) continue;
-            
-            String method = parts[0];
-            String userId = parts[1];
             WebhookRequestBody webhookInfo = entry.getValue();
-            
-            newMap.computeIfAbsent(method, k -> new HashMap<>())
-                 .put(userId, webhookInfo);
+            if (webhookInfo.getMethod() == null) continue;
+            newMap.computeIfAbsent(webhookInfo.getMethod(), k -> new HashMap<>())
+                 .put(entry.getKey(), webhookInfo);
         }
         
         methodFidEndpointInfoMapMap = newMap;
     }
 
-    private void pushWebhooks(Map<String, Map<String, WebhookRequestBody>> methodFidWebhookInfoMapMap, long sinceHeight) {
-        for (Map.Entry<String, Map<String, WebhookRequestBody>> entry : methodFidWebhookInfoMapMap.entrySet()) {
+    /** Push to every subscription. Returns those that could not be read, with the height they are at. */
+    private Map<String, Long> pushWebhooks(long lastPushHeight, Map<String, Long> behind) {
+        Map<String, Long> failed = new HashMap<>();
+        for (Map.Entry<String, Map<String, WebhookRequestBody>> entry : methodFidEndpointInfoMapMap.entrySet()) {
             String method = entry.getKey();
-            Map<String, WebhookRequestBody> fidWebhookInfoMap = entry.getValue();
-
-            switch (method) {
-                case HOOK_NEW_CASH_BY_FIDS -> pushNewCashByFids(fidWebhookInfoMap, sinceHeight);
-                case HOOK_NEW_OP_RETURN_BY_FIDS -> pushNewOpReturnByFids(fidWebhookInfoMap, sinceHeight);
-                default -> log.warn("Unknown webhook method: {}", method);
-            }
-        }
-    }
-
-    private void pushNewCashByFids(Map<String, WebhookRequestBody> fidWebhookInfoMap, long sinceHeight) {
-        for (WebhookRequestBody webhookInfo : fidWebhookInfoMap.values()) {
-            try {
-                List<Cash> newCashList = getNewCashList(webhookInfo, sinceHeight);
-                if (newCashList != null && !newCashList.isEmpty()) {
-                    pushDataList(webhookInfo, HOOK_NEW_CASH_BY_FIDS, newCashList);
+            for (Map.Entry<String, WebhookRequestBody> subscription : entry.getValue().entrySet()) {
+                WebhookRequestBody webhookInfo = subscription.getValue();
+                long sinceHeight = behind.getOrDefault(subscription.getKey(), lastPushHeight);
+                if (sinceHeight >= bestHeight) continue;
+                List<?> newData;
+                try {
+                    List<String> ids = getIds(webhookInfo);
+                    if (ids == null || ids.isEmpty()) continue;
+                    switch (method) {
+                        case HOOK_NEW_CASH_BY_FIDS -> newData = getNewCashList(ids, sinceHeight);
+                        case HOOK_NEW_OP_RETURN_BY_FIDS -> newData = getNewOpReturnList(ids, sinceHeight, null);
+                        default -> {
+                            log.warn("Unknown webhook method: {}", method);
+                            continue;
+                        }
+                    }
+                } catch (Exception e) {
+                    log.error("Error reading new data for {}: {}", webhookInfo.getUserId(), e.getMessage());
+                    newData = null;
                 }
-            } catch (Exception e) {
-                log.error("Error pushing new cash for {}: {}", webhookInfo.getUserId(), e.getMessage());
-            }
-        }
-    }
-
-    private void pushNewOpReturnByFids(Map<String, WebhookRequestBody> fidWebhookInfoMap, long sinceHeight) {
-        for (WebhookRequestBody webhookInfo : fidWebhookInfoMap.values()) {
-            try {
-                List<OpReturn> newOpReturnList = getNewOpReturnList(webhookInfo, sinceHeight, null);
-                if (newOpReturnList != null && !newOpReturnList.isEmpty()) {
-                    pushDataList(webhookInfo, HOOK_NEW_OP_RETURN_BY_FIDS, newOpReturnList);
+                if (newData == null) {
+                    log.warn("No answer for the webhook of {}. Trying again from height {}.", webhookInfo.getUserId(), sinceHeight);
+                    failed.put(subscription.getKey(), sinceHeight);
+                    continue;
                 }
-            } catch (Exception e) {
-                log.error("Error pushing new op returns for {}: {}", webhookInfo.getUserId(), e.getMessage());
+                try {
+                    pushDataList(webhookInfo, method, newData);
+                } catch (Exception e) {
+                    // Not again: the subscriber may be charged already.
+                    log.error("Error pushing to {}: {}", webhookInfo.getUserId(), e.getMessage());
+                }
             }
         }
+        return failed;
     }
 
     private <T> void pushDataList(WebhookRequestBody webhookInfo, String method, List<T> dataList) {
@@ -332,22 +342,24 @@ public class WebhookManager extends Manager<WebhookManager.WebhookRequestBody> {
         }
     }
 
-    // Helper methods for getting new data
-    private List<Cash> getNewCashList(WebhookRequestBody webhookInfo, long sinceHeight) {
+    // Helper methods for getting new data. They return null if the data could not be read.
+    private static List<String> getIds(WebhookRequestBody webhookInfo) {
         Map<String,Object> dataMap = ObjectUtils.objectToMap(webhookInfo.getData(),String.class, Object.class);
         if(dataMap==null)return null;
-        Object idsObj = dataMap.get(FieldNames.IDS);
-        List<String> idList = ObjectUtils.objectToList(idsObj,String.class);
-        if(idList==null)return null;
-        return CashManager.getAllCashListByFids(idList, true, sinceHeight, Constants.DEFAULT_DISPLAY_LIST_SIZE, null, null, apipClient, nasaClient, esClient);
+        return ObjectUtils.objectToList(dataMap.get(FieldNames.IDS),String.class);
     }
 
-    private List<OpReturn> getNewOpReturnList(WebhookRequestBody webhookInfo, Long sinceHeight,List<String> last) {
-        Map<String,Object> dataMap = ObjectUtils.objectToMap(webhookInfo.getData(),String.class, Object.class);
-        if(dataMap==null)return null;
-        Object idsObj = dataMap.get(FieldNames.IDS);
-        List<String> idList = ObjectUtils.objectToList(idsObj,String.class);
-        if(idList==null)return null;
+    private List<Cash> getNewCashList(List<String> idList, long sinceHeight) {
+        List<Cash> cashList = CashManager.getAllCashListByFids(idList, true, sinceHeight, Constants.DEFAULT_DISPLAY_LIST_SIZE, null, null, apipClient, nasaClient, esClient);
+        // A block that came after the best height was read belongs to the next push.
+        if (cashList != null) {
+            cashList = new ArrayList<>(cashList);
+            cashList.removeIf(cash -> cash.getBirthHeight() != null && cash.getBirthHeight() > bestHeight);
+        }
+        return cashList;
+    }
+
+    private List<OpReturn> getNewOpReturnList(List<String> idList, Long sinceHeight,List<String> last) {
         List<OpReturn> opReturnList = new ArrayList<>();
         if(apipClient!=null){
             Fcdsl fcdsl = new Fcdsl();
@@ -373,7 +385,12 @@ public class WebhookManager extends Manager<WebhookManager.WebhookRequestBody> {
                 opReturnList = EsUtils.getListByTermsSinceHeight(esClient, Settings.addSidBriefToName(sid, IndicesNames.OPRETURN), FieldNames.SIGNER, idList, sinceHeight, FieldNames.HEIGHT, SortOrder.Desc, OpReturn.class, lastFieldValues);
             } catch (IOException e) {
                 log.error("Error getting op return list from es: {}", e.getMessage());
+                return null;
             }
+        }
+        if (opReturnList != null) {
+            opReturnList = new ArrayList<>(opReturnList);
+            opReturnList.removeIf(opReturn -> opReturn.getHeight() != null && opReturn.getHeight() > bestHeight);
         }
         return opReturnList;
     }
@@ -382,21 +399,32 @@ public class WebhookManager extends Manager<WebhookManager.WebhookRequestBody> {
         running.set(false);
     }
 
-    private void updateBestHeight() {
+    /**
+     * The best height of the source that also gives the data: APIP, then ES, then the node. ES is behind the node
+     * until the parser has read a new block. Null if none of them answers.
+     */
+    private Long readBestHeight() {
         if (apipClient != null) {
             Long height = apipClient.bestHeight();
-            if (height != null) {
-                this.bestHeight = height;
-                return;
+            if (height != null) return height;
+        }
+        if (esClient != null) {
+            try {
+                Block block = EsUtils.getBestBlock(esClient);
+                if (block != null) return block.getHeight();
+            } catch (Exception e) {
+                log.error("Error getting the best block from es: {}", e.getMessage());
             }
         }
-        if (nasaClient != null) {
-            this.bestHeight = nasaClient.getBestHeight();
-        }
+        // Ask the node: the height in the client is the one of the last time somebody asked.
+        if (nasaClient != null && nasaClient.freshBestBlock()) return nasaClient.getBestHeight();
+        return null;
     }
 
     public void checkForUpdates() {
-        updateBestHeight();
+        Long height = readBestHeight();
+        if (height == null) return;
+        bestHeight = height;
         
         Map<String, WebhookRequestBody> allItems = localDB.getItemMap();
         for (Map.Entry<String, WebhookRequestBody> entry : allItems.entrySet()) {
