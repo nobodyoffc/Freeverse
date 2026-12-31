@@ -286,7 +286,7 @@ public class BlockFileReader {
 	 * blk*.dat file (the chain tip), where the fullnode may still be appending.
 	 * The result is cached per file to avoid a directory scan on every block.
 	 */
-	private boolean isReadingTipFile() {
+	boolean isReadingTipFile() {
 		String currentFile = state.getCurrentFile();
 		if (!currentFile.equals(tipCheckCachedFile)) {
 			currentFileIsTip = BlockFileUtils.getLastBlockFileName(state.getPath()).equals(currentFile);

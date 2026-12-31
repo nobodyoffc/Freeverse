@@ -242,6 +242,59 @@ class FileEndTest {
 		assertRunning();
 	}
 
+	/** Block 3 is written over block 4, and block 4 after it, before the parser looks again. */
+	@Test
+	void twoBlocksWrittenOverForkAreRead() throws Exception {
+		readFork();
+		int before = repeats.get();
+		overwrite(0, AT[3], records(3, 5));
+		await(() -> state.getPointer() == AT[5]);
+		assertEquals(before + 1, repeats.get(), "block 3 was read");
+		assertRunning();
+	}
+
+	/** The next file is there from before the crash: the best block still comes back in this one. */
+	@Test
+	void missingBestBlockIsWaitedForBeforeTheNextFile() throws Exception {
+		chain(4);
+		write(0, records(0, 3));
+		write(1, records(0, 1));
+		state.setPointer(AT[5]);
+		start();
+		Thread.sleep(5000);
+		assertRunning();
+		assertEquals("blk00000.dat", state.getCurrentFile());
+		append(0, records(3, 5));
+		await(() -> state.getCurrentFile().equals("blk00001.dat") && state.getPointer() == AT[1]);
+		assertRunning();
+	}
+
+	@Test
+	void bestBlockMovedToTheNextFileIsFollowed() throws Exception {
+		chain(4);
+		write(0, records(0, 3));
+		write(1, records(3, 5));
+		state.setPointer(AT[5]);
+		start();
+		await(() -> state.getCurrentFile().equals("blk00001.dat") && state.getPointer() == AT[5] - AT[3]);
+		assertRunning();
+	}
+
+	/** Other blocks reach the pointer before the best block is back: they wait for it. */
+	@Test
+	void blockAtThePointerWaitsForMissingBestBlock() throws Exception {
+		chain(4);
+		write(0, concat(records(0, 3), concat(records(1, 3), records(1, 2))));
+		state.setPointer(AT[5]);
+		start();
+		Thread.sleep(5000);
+		assertRunning();
+		assertEquals(AT[5], state.getPointer());
+		overwrite(0, AT[3], records(3, 5));
+		await(() -> state.getPointer() == AT[5] + AT[2] - AT[1]);
+		assertRunning();
+	}
+
 	/** The same where the best block is in the file before. */
 	@Test
 	void blockWrittenOverForkInNextFileIsRead() throws Exception {
