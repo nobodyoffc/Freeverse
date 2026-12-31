@@ -66,6 +66,7 @@ public class StartFCH {
         menu.add("Manually start from a height", () -> handleManualStart(br, esClient, settings));
         menu.add("Repair Freer balances", () -> handleRepairFreers(br, esClient));
         menu.add("Repair spent coins' birth blocks", () -> handleRepairBirthBlocks(br, esClient));
+        menu.add("Remove replaced blocks", () -> handleRemoveReplacedBlocks(br, esClient));
         menu.add("Settings", () -> settings.setting(br, null));
 
         menu.showAndSelect(br);
@@ -94,6 +95,23 @@ public class StartFCH {
             new writeEs.BirthBlockRepairer().repair(esClient, from);
         } catch (Exception e) {
             log.error("Birth block repair failed. It can be run again from the last height it printed.", e);
+        }
+    }
+
+    private static void handleRemoveReplacedBlocks(BufferedReader br, ElasticsearchClient esClient) {
+        try {
+            System.out.println("Looking for blocks that a reorganization replaced but that are still indexed...");
+            writeEs.ReplacedBlockRemover remover = new writeEs.ReplacedBlockRemover();
+            writeEs.ReplacedBlockRemover.Plan plan = remover.plan(esClient);
+            System.out.println(plan.describe());
+            if (plan.isEmpty()) return;
+            System.out.println("Remove them and recompute the addresses? Stop any other running FchParser first. y or n:");
+            if (!"y".equals(br.readLine())) return;
+            remover.repair(esClient, plan);
+            System.out.println("Done. Looking again...");
+            System.out.println(remover.plan(esClient).describe());
+        } catch (Exception e) {
+            log.error("Removing replaced blocks failed. It can be run again.", e);
         }
     }
 

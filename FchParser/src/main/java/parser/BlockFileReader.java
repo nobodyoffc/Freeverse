@@ -112,8 +112,8 @@ public class BlockFileReader {
 
 		int bytesRead = readFully(fis, b8, 8);
 		if (bytesRead == -1) {
-			System.out.println("File end when reading magic. pointer: " + state.getPointer());
-			log.error("File end when reading magic.");
+			// Normal at the tip of an unpadded file, where the caller polls: not worth a message each time.
+			log.debug("File end when reading magic. Pointer: {}", state.getPointer());
 			checkResult.setBlockLength(FILE_END);
 			return checkResult;
 		}
@@ -186,8 +186,7 @@ public class BlockFileReader {
 		byte[] blockBytes = new byte[Math.toIntExact(blockSize)];
 		bytesRead = readFully(fis, blockBytes, blockBytes.length);
 		if (bytesRead == -1) {
-			System.out.println("File end when reading block. pointer: " + state.getPointer());
-			log.info("File end when reading block. Pointer: {}", state.getPointer());
+			log.debug("File end when reading block. Pointer: {}", state.getPointer());
 			checkResult.setBlockLength(FILE_END);
 			return checkResult;
 		}
@@ -287,7 +286,7 @@ public class BlockFileReader {
 	 * blk*.dat file (the chain tip), where the fullnode may still be appending.
 	 * The result is cached per file to avoid a directory scan on every block.
 	 */
-	private boolean isReadingTipFile() {
+	boolean isReadingTipFile() {
 		String currentFile = state.getCurrentFile();
 		if (!currentFile.equals(tipCheckCachedFile)) {
 			currentFileIsTip = BlockFileUtils.getLastBlockFileName(state.getPath()).equals(currentFile);
