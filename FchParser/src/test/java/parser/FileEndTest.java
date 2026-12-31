@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
@@ -67,9 +68,20 @@ class FileEndTest {
 	/** Where each record starts, and the end of the last. */
 	private static final int[] AT = {0, 286, 505, 724, 943, 1162};
 
+	/** Where Elasticsearch has the mark of each block. Negative: it has none. */
+	private volatile int[] marksAt = AT;
+
 	@TempDir
 	Path dir;
-	private final ChainState state = new ChainState();
+	private final AtomicInteger repeats = new AtomicInteger();
+	private final ChainState state = new ChainState() {
+		@Override
+		public boolean mainContainsId(String id) {
+			boolean found = super.mainContainsId(id);
+			if (found) repeats.incrementAndGet();
+			return found;
+		}
+	};
 	private final AtomicInteger searches = new AtomicInteger();
 	private HttpServer server;
 	private RestClient rest;
@@ -85,6 +97,9 @@ class FileEndTest {
 			String reply;
 			if (exchange.getRequestURI().getPath().endsWith("/_bulk")) {
 				reply = "{\"took\":1,\"errors\":false,\"items\":[]}";
+			} else if (exchange.getRequestURI().getPath().contains("/_doc/")) {
+				reply = "{\"_index\":\"block_mark\",\"_id\":\"x\",\"_version\":1,\"result\":\"created\",\"_seq_no\":0,"
+						+ "\"_primary_term\":1,\"_shards\":{\"total\":1,\"successful\":1,\"failed\":0}}";
 			} else {
 				searches.incrementAndGet();
 				// All marks in the first page, none after it.
@@ -135,10 +150,7 @@ class FileEndTest {
 		await(() -> state.getPointer() == AT[3]);
 		Thread.sleep(1000);
 		// The C++ fullnode overwrites the padding in place; the size stays the same.
-		try (RandomAccessFile f = new RandomAccessFile(dir.resolve("blk00000.dat").toFile(), "rw")) {
-			f.seek(AT[3]);
-			f.write(records(3, 5));
-		}
+		overwrite(0, AT[3], records(3, 5));
 		// Any new file in the directory wakes the watcher, as the fullnode's rev files do.
 		BooleanSupplier done = () -> {
 			try { Files.write(dir.resolve("rev" + System.nanoTime()), new byte[1]); }
@@ -192,14 +204,71 @@ class FileEndTest {
 		assertRunning();
 	}
 
+	/**
+	 * Block 2 is the best one, and block 4 was read right after it, as a fork: its parent, block
+	 * 3, is known but is not the best block. Then a crash loses block 4.
+	 */
+	private void readFork() throws Exception {
+		chain(2);
+		state.removeFromMain(List.of(state.getMainById(id(4))));
+		marksAt = new int[]{AT[0], AT[1], AT[2], -1, AT[3]};
+		write(0, concat(records(0, 3), records(4, 5)));
+		start();
+		await(() -> state.getPointer() == AT[4]);
+		assertTrue(state.forkContainsId(id(4)));
+	}
+
+	@Test
+	void blocksAfterTruncatedForkAreRead() throws Exception {
+		readFork();
+		write(0, records(0, 3));
+		await(() -> !state.forkContainsId(id(4)) && state.getPointer() == AT[3]);
+		append(0, records(3, 5));
+		await(() -> state.getPointer() == AT[5]);
+		assertTrue(state.forkContainsId(id(4)));
+		assertRunning();
+	}
+
+	/** Block 3 takes the place of block 4 and has the same size: the file does not get shorter. */
+	@Test
+	void blockWrittenOverForkIsRead() throws Exception {
+		readFork();
+		int before = repeats.get();
+		overwrite(0, AT[3], records(3, 4));
+		await(() -> !state.forkContainsId(id(4)) && state.getPointer() == AT[4]);
+		assertEquals(before + 1, repeats.get(), "block 3 was read");
+		append(0, records(4, 5));
+		await(() -> state.getPointer() == AT[5]);
+		assertRunning();
+	}
+
+	/** The same where the best block is in the file before. */
+	@Test
+	void blockWrittenOverForkInNextFileIsRead() throws Exception {
+		chain(2);
+		state.removeFromMain(List.of(state.getMainById(id(4))));
+		marksAt = new int[]{-1, -1, -1, -1, 0};
+		write(0, records(0, 3));
+		write(1, records(4, 5));
+		start();
+		await(() -> state.forkContainsId(id(4)) && state.getPointer() == AT[5] - AT[4]);
+		int before = repeats.get();
+		overwrite(1, 0, records(3, 4));
+		await(() -> !state.forkContainsId(id(4)) && state.getPointer() == AT[4] - AT[3]);
+		assertEquals(before + 1, repeats.get(), "block 3 was read");
+		assertRunning();
+	}
+
 	/** The marks as Elasticsearch holds them, highest offset first. */
-	private static String marks() {
+	private String marks() {
 		StringBuilder hits = new StringBuilder();
 		for (int i = 4; i >= 0; i--) {
-			if (i < 4) hits.append(',');
+			if (marksAt[i] < 0) continue;
+			if (!hits.isEmpty()) hits.append(',');
 			hits.append(String.format("{\"_index\":\"block_mark\",\"_id\":\"%s\",\"sort\":[%d],\"_source\":"
 							+ "{\"id\":\"%s\",\"height\":%d,\"size\":%d,\"status\":\"%s\",\"_fileOrder\":0,\"_pointer\":%d}}",
-					id(i), AT[i], id(i), i, AT[i + 1] - AT[i] - 8, Preparer.MAIN, AT[i]));
+					id(i), marksAt[i], id(i), i, AT[i + 1] - AT[i] - 8,
+					i == 4 && marksAt != AT ? Preparer.FORK : Preparer.MAIN, marksAt[i]));
 		}
 		return hits.toString();
 	}
@@ -261,6 +330,13 @@ class FileEndTest {
 
 	private void write(int file, byte[] bytes) throws Exception {
 		Files.write(dir.resolve("blk0000" + file + ".dat"), bytes);
+	}
+
+	private void overwrite(int file, int at, byte[] bytes) throws Exception {
+		try (RandomAccessFile f = new RandomAccessFile(dir.resolve("blk0000" + file + ".dat").toFile(), "rw")) {
+			f.seek(at);
+			f.write(bytes);
+		}
 	}
 
 	private void append(int file, byte[] bytes) throws Exception {
