@@ -310,6 +310,7 @@ public class BlockMaker {
 		in.setBirthTxIndex(out.getBirthTxIndex());
 		in.setBirthTime(out.getBirthTime());
 		in.setBirthHeight(out.getBirthHeight());
+		in.setBirthBlockId(out.getBirthBlockId());
 		in.setCdd(FchUtils.cdd(in.getValue(), in.getBirthHeight(), in.getSpendHeight()));
 	}
 

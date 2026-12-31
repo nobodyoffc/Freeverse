@@ -517,7 +517,6 @@ public class BlockParser {
 
 			input.setSpendTime(tx1.getBlockTime());
 			input.setSpendTxIndex(tx1.getTxIndex());
-			input.setBirthBlockId(tx1.getBlockId());
 			input.setSpendHeight(tx1.getHeight());
 			input.setSpendBlockId(tx1.getBlockId());
 			input.setSpendIndex(j);
