@@ -79,7 +79,7 @@ public class NewCashByFids extends HttpServlet {
                     replier.setData(dataMap);
                 }
                 case Strings.CHECK -> {
-                    WebhookManager.WebhookRequestBody subscription = webhookHandler.getWebhookRequestBody(webhookRequestBody.getUserId());
+                    WebhookManager.WebhookRequestBody subscription = webhookHandler.getWebhookRequestBody(hookUserId);
                     dataMap.put(Strings.OP, Strings.CHECK);
                     if (subscription == null) {
                         dataMap.put(Strings.FOUND, Values.FALSE);

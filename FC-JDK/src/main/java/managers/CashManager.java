@@ -1323,13 +1323,14 @@ public class CashManager extends Manager<Cash> {
         System.out.println("Updated "+ total + " cashes.");
     }
 
-    /** The cashes of several addresses, or null if only a node was left to ask and it did not answer for all of them. */
+    /** The cashes of several addresses, or null if no client answered for all of them. */
     @Nullable
     public static List<Cash> getAllCashListByFids(List<String> fids, Boolean valid, Long sinceHeight, int size, ArrayList<Sort> sortList, List<String> last, ApipClient apipClient, NaSaRpcClient nasaClient, ElasticsearchClient esClient) {
         if (fids == null || fids.isEmpty()) {
             return new ArrayList<>();
         }
 
+        boolean answered = false;
         // Try APIP client first
         if (apipClient != null) {
             Fcdsl fcdsl = new Fcdsl();
@@ -1348,8 +1349,9 @@ public class CashManager extends Manager<Cash> {
                 fcdsl.setAfter(last);
             }   
             List<Cash> cashList = apipClient.cashSearch(fcdsl, RequestMethod.POST, AuthType.ENCRYPTED);
-            if (cashList != null && !cashList.isEmpty()) {
-                return cashList;
+            if (cashList != null) {
+                if (!cashList.isEmpty()) return cashList;
+                answered = true;
             }
         }
 
@@ -1374,8 +1376,7 @@ public class CashManager extends Manager<Cash> {
             return cashList;
         }
 
-        // Return empty list if all attempts fail
-        return new ArrayList<>();
+        return answered ? new ArrayList<>() : null;
     }
 
     public void freshValidCashes(){
