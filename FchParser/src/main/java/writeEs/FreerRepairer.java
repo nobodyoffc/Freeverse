@@ -68,8 +68,7 @@ public class FreerRepairer {
         return done.size();
     }
 
-    /** Recomputes these from the cash index. */
-    long repairPage(ElasticsearchClient esClient, List<Freer> page) throws IOException {
+    private long repairPage(ElasticsearchClient esClient, List<Freer> page) throws IOException {
         List<String> ids = new ArrayList<>();
         for (Freer freer : page) ids.add(freer.getId());
         Map<String, Map<String, Long>> aggs = FchUtils.aggsTxoByAddrs(esClient, ids);
