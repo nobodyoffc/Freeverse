@@ -463,8 +463,8 @@ public class ServiceBootstrap {
             types.add(map);
         }
         if (types.isEmpty()) {
-            throw new IllegalStateException("A light server runs CALL, DISK, DOCK, ROAD or MAP, "
-                    + "but its Service declares none of them.");
+            throw new IllegalStateException("A light server runs CALL, DISK, DOCK, ROAD or MAP, or a component "
+                    + "registered by this server, but its Service declares none of them.");
         }
         return types.toArray(new String[0]);
     }

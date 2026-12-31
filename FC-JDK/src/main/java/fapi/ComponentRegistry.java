@@ -31,6 +31,15 @@ public class ComponentRegistry {
      */
     private static final Set<String> COMPONENT_TYPES = new HashSet<>();
 
+    /**
+     * Components made by a factory rather than a no-argument constructor: those registered from
+     * outside FC-JDK, which need the application's own objects.
+     */
+    private static final Map<String, java.util.function.Supplier<? extends FapiComponent>> FACTORIES = new HashMap<>();
+
+    /** The built-in components; any other registered type is external. */
+    private static final Set<String> BUILT_IN = new HashSet<>();
+
     static {
         // 注册组件类型
         registerComponent(ApiGroupType.BASE_NO1_NRC7, BaseComponent.class);
@@ -39,6 +48,35 @@ public class ComponentRegistry {
         registerComponent(ApiGroupType.MAP_NO1_NRC7, MapComponent.class);
         registerComponent(ApiGroupType.ROAD_NO1_NRC7, RoadComponent.class);
         registerComponent(ApiGroupType.CALL_NO1_NRC7, CallComponent.class);
+        BUILT_IN.addAll(COMPONENT_TYPES);
+    }
+
+    /**
+     * Registers a component from outside FC-JDK, made by {@code factory} when a server loads it.
+     * {@code type} is its full name, such as {@code SWAP@No1_NrC7}, as the Service declares it;
+     * the component's {@link FapiComponent#getName()} is the API prefix, such as {@code SWAP}.
+     * It must not need the local chain: it can then run on a light server too.
+     *
+     * @throws IllegalArgumentException for a malformed type or one of the built-in components
+     */
+    public static synchronized void registerComponent(String type, java.util.function.Supplier<? extends FapiComponent> factory) {
+        if (type == null || !type.matches("[A-Za-z][A-Za-z0-9_]*@[A-Za-z0-9_]+") || factory == null)
+            throw new IllegalArgumentException("A component type is NAME@AUTHOR, with a factory");
+        String upperType = type.toUpperCase();
+        if (BUILT_IN.contains(upperType)) throw new IllegalArgumentException(type + " is a built-in component");
+        FACTORIES.put(upperType, factory);
+        COMPONENT_TYPES.add(upperType);
+        log.info("Registered external component type: {}", upperType);
+    }
+
+    /** Whether {@code type} was registered from outside FC-JDK. */
+    public static boolean isExternal(String type) {
+        return type != null && FACTORIES.containsKey(type.toUpperCase());
+    }
+
+    /** The external component types, by their full names in upper case. */
+    public static Set<String> getExternalTypes() {
+        return Collections.unmodifiableSet(new HashSet<>(FACTORIES.keySet()));
     }
     
     /**
@@ -69,7 +107,7 @@ public class ComponentRegistry {
      * 判断是否有对应的组件类实现
      */
     public static boolean hasImplementation(String type) {
-        return type != null && COMPONENT_MAP.containsKey(type.toUpperCase());
+        return type != null && (COMPONENT_MAP.containsKey(type.toUpperCase()) || FACTORIES.containsKey(type.toUpperCase()));
     }
     
     /**
@@ -101,8 +139,16 @@ public class ComponentRegistry {
                 continue;
             }
             
+            java.util.function.Supplier<? extends FapiComponent> factory = FACTORIES.get(upperType);
             Class<? extends FapiComponent> clazz = COMPONENT_MAP.get(upperType);
-            if (clazz != null) {
+            if (factory != null) {
+                try {
+                    components.add(java.util.Objects.requireNonNull(factory.get(), "factory returned null"));
+                    log.debug("Loaded external component: {}", upperType);
+                } catch (Exception e) {
+                    log.error("Failed to make component {}: {}", upperType, e.getMessage(), e);
+                }
+            } else if (clazz != null) {
                 try {
                     FapiComponent component = clazz.getDeclaredConstructor().newInstance();
                     components.add(component);

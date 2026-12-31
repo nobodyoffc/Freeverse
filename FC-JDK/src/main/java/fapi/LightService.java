@@ -51,9 +51,10 @@ public final class LightService {
             notes.add("Added " + ApiGroupType.MAP_NO1_NRC7 + ": ROAD delivers only to devices in its own MAP.");
         }
         boolean any = false;
-        for (String c : out) any |= RUNNABLE.contains(c);
+        for (String c : out) any |= RUNNABLE.contains(c) || ComponentRegistry.isExternal(c);
         if (!any) {
-            notes.add("None of CALL, DISK, DOCK, ROAD or MAP is declared: a light server with this Service won't start.");
+            notes.add("None of CALL, DISK, DOCK, ROAD or MAP, nor a component this server registered, is declared: "
+                    + "a light server with this Service won't start.");
         }
         return new ArrayList<>(out);
     }
@@ -65,9 +66,13 @@ public final class LightService {
         return out;
     }
 
-    /** The full name of a runnable component typed as {@code DOCK} or {@code dock@no1_nrc7}, or null. */
+    /**
+     * The full name of a runnable component typed as {@code DOCK} or {@code dock@no1_nrc7}, or
+     * null. An external component is written as its registered type ({@code SWAP@NO1_NRC7}).
+     */
     static String runnable(String typed) {
         for (String full : RUNNABLE) if (isComponent(typed, full)) return full;
+        for (String full : ComponentRegistry.getExternalTypes()) if (isComponent(typed, full)) return full;
         return null;
     }
 
