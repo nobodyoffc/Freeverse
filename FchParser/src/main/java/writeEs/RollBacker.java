@@ -153,7 +153,7 @@ public class RollBacker {
 	/** Relative to the working directory, like CdMaker's state.json. */
 	static final String PENDING_ADDRESSES_FILE = "fch_rollback_pending_addresses.json";
 
-	private static List<String> loadPendingAddresses() throws IOException {
+	static List<String> loadPendingAddresses() throws IOException {
 		java.nio.file.Path path = java.nio.file.Paths.get(PENDING_ADDRESSES_FILE);
 		if (!java.nio.file.Files.exists(path)) return new ArrayList<>();
 		List<String> pending = utils.JsonUtils.listFromJson(java.nio.file.Files.readString(path), String.class);
@@ -162,7 +162,7 @@ public class RollBacker {
 		return pending;
 	}
 
-	private static void savePendingAddresses(List<String> addrList) throws IOException {
+	static void savePendingAddresses(List<String> addrList) throws IOException {
 		java.nio.file.Path path = java.nio.file.Paths.get(PENDING_ADDRESSES_FILE);
 		java.nio.file.Path temp = java.nio.file.Paths.get(PENDING_ADDRESSES_FILE + ".tmp");
 		java.nio.file.Files.writeString(temp, utils.JsonUtils.toJson(addrList));
@@ -170,7 +170,7 @@ public class RollBacker {
 				java.nio.file.StandardCopyOption.ATOMIC_MOVE);
 	}
 
-	private static void clearPendingAddresses() throws IOException {
+	static void clearPendingAddresses() throws IOException {
 		java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get(PENDING_ADDRESSES_FILE));
 	}
 
