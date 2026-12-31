@@ -1,8 +1,6 @@
 package fapi.rpc;
 
 import clients.NaSaClient.NaSaRpcClient;
-import clients.NaSaClient.NasaRpcNames;
-import clients.NaSaClient.RpcRequest;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import data.fchData.FchChainInfo;
 import org.slf4j.Logger;
@@ -112,7 +110,8 @@ public class RpcOperationService {
             if (nBlocks != null && nBlocks > 0) {
                 try {
                     NaSaRpcClient.ResultEstimateSmartFee smartFeeResult = rpcClient.estimateSmartFee(nBlocks);
-                    if (smartFeeResult != null) {
+                    // 0 if the node has no data yet
+                    if (smartFeeResult != null && smartFeeResult.getFeerate() > 0) {
                         feeRate = smartFeeResult.getFeerate();
                     }
                 } catch (Exception e) {
@@ -120,33 +119,9 @@ public class RpcOperationService {
                 }
             }
             
-            // Fallback to estimatefee without parameters
-            if (feeRate == null) {
-                RpcRequest jsonRPC2Request = new RpcRequest(NasaRpcNames.ESTIMATE_FEE, null);
-                Object rawResult = RpcRequest.requestRpc(
-                    rpcClient.getUrl(),
-                    rpcClient.getUsername(),
-                    rpcClient.getPassword(),
-                    NasaRpcNames.ESTIMATE_FEE,
-                    jsonRPC2Request
-                );
-                
-                if (rawResult == null) {
-                    return RpcResult.error("Failed to estimate fee");
-                }
-                
-                // Safely convert result to Double
-                if (rawResult instanceof Number) {
-                    feeRate = ((Number) rawResult).doubleValue();
-                } else if (rawResult instanceof String) {
-                    try {
-                        feeRate = Double.parseDouble((String) rawResult);
-                    } catch (NumberFormatException e) {
-                        log.warn("Cannot parse fee rate string: {}", rawResult);
-                    }
-                }
-            }
-            
+            // Some nodes have no estimatesmartfee, or no estimates at all.
+            if (feeRate == null) feeRate = rpcClient.feeRate();
+
             if (feeRate == null || feeRate < 0) {
                 return RpcResult.error("Invalid fee rate returned (may be no data available)");
             }

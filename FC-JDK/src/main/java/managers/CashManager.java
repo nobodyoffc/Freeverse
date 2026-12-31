@@ -239,7 +239,10 @@ public class CashManager extends Manager<Cash> {
     public Double getFeeRate() {
         if (apipClient != null) return apipClient.feeRate(RequestMethod.GET, AuthType.FREE);
         if (esClient != null) return calcFeeRate(esClient);
-        if (nasaClient != null) return nasaClient.estimateFee(3);
+        if (nasaClient != null) {
+            Double feeRate = nasaClient.feeRate();
+            if (feeRate != null) return feeRate;
+        }
         return DEFAULT_FEE_RATE;
     }
 
@@ -1362,10 +1365,13 @@ public class CashManager extends Manager<Cash> {
 
         // Try NASA client last
         if (nasaClient != null) {
-            ReplyBody replier = getCashListFromNasaNode(String.join(",", fids), "1", true, nasaClient);
-            if (replier.getCode() == 0 && replier.getData() != null) {
-                return (List<Cash>) replier.getData();
+            List<Cash> cashList = new ArrayList<>();
+            for (String fid : fids) {
+                ReplyBody replier = getCashListFromNasaNode(fid, "1", true, nasaClient);
+                if (replier.getCode() == 0 && replier.getData() != null) cashList.addAll((List<Cash>) replier.getData());
+                else log.error("Error getting the cashes of {} from the node: {}", fid, replier.getMessage());
             }
+            return cashList;
         }
 
         // Return empty list if all attempts fail
@@ -1763,8 +1769,29 @@ public class CashManager extends Manager<Cash> {
         return replier;
     }
     
+    /**
+     * The spendable cashes of an address, from `listcashes`, or from the wallet of a node without it.
+     *
+     * @param minConf 0 for unconfirmed cashes too, null for 1
+     */
     public static ReplyBody getCashListFromNasaNode(String fid, String minConf,
                                                     boolean includeUnsafe, NaSaRpcClient naSaRpcClient) {
+        // Without a number, listunspent ignores the address and returns the whole wallet.
+        if (minConf == null) minConf = "1";
+        try {
+            List<Cash> listed = naSaRpcClient.listCashes(fid, Long.parseLong(minConf));
+            if (listed != null) {
+                naSaRpcClient.freshBestBlock();
+                ReplyBody replyBody = new ReplyBody();
+                replyBody.set0Success();
+                replyBody.setData(listed);
+                return replyBody;
+            }
+        } catch (IOException e) {
+            ReplyBody failed = new ReplyBody();
+            failed.setOtherError("listcashes failed: " + e.getMessage());
+            return failed;
+        }
         UTXO[] utxos = new NaSaRpcClient(naSaRpcClient.getUrl(), naSaRpcClient.getUsername(), naSaRpcClient.getPassword()).listUnspent(fid, minConf, includeUnsafe);
         List<Cash> cashList = new ArrayList<>();
         if (utxos == null) {

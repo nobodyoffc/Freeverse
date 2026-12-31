@@ -1,5 +1,8 @@
 package clients.NaSaClient;
 
+import constants.Constants;
+import core.crypto.KeyTools;
+import data.fchData.Cash;
 import data.nasa.TransactionRPC;
 import data.nasa.UTXO;
 import utils.*;
@@ -7,6 +10,7 @@ import data.nasa.TransactionBrief;
 import com.google.gson.Gson;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
@@ -272,6 +276,22 @@ public class NaSaRpcClient {
         RpcRequest jsonRPC2Request = new RpcRequest(ESTIMATE_FEE, params);
         JsonUtils.printJson(jsonRPC2Request);
         return (double) RpcRequest.requestRpc(url, username, password, ESTIMATE_FEE, jsonRPC2Request);
+    }
+
+    /**
+     * The fee rate for a transaction that is sent now, in FCH per 1000 bytes: the estimate of the node, or
+     * the minimum of its mempool if it has no estimates. Null if the node gives neither.
+     */
+    @Nullable
+    public Double feeRate() {
+        // Without parameters: the C++ node refuses a number of blocks.
+        Object estimate = RpcRequest.requestRpc(url, username, password, ESTIMATE_FEE, new RpcRequest(ESTIMATE_FEE, null));
+        if (estimate instanceof Number rate && rate.doubleValue() > 0)
+            return Math.max(rate.doubleValue(), Constants.MIN_FEE_RATE);
+        Object info = RpcRequest.requestRpc(url, username, password, GETMEMPOOLINFO, new RpcRequest(GETMEMPOOLINFO, null));
+        if (info instanceof Map<?, ?> map && map.get("mempoolminfee") instanceof Number rate)
+            return Math.max(rate.doubleValue(), Constants.MIN_FEE_RATE);
+        return null;
     }
 
     public ResultEstimateSmartFee estimateSmartFee(Integer nBlocks){
@@ -1297,6 +1317,113 @@ public class NaSaRpcClient {
     }
     
     
+    /** Pages of `listcashes`: the most that the node returns at once. */
+    static final int CASH_PAGE = 1000;
+    private static final int METHOD_NOT_FOUND = -32601;
+
+    /**
+     * The cashes that `fid` can spend now, from a node that has `listcashes` (freecashrust with -cashindex).
+     * Like `listunspent`, it leaves out immature ones and those that the mempool spends.
+     *
+     * @param minConf the confirmations a cash needs. 0 adds those from transactions in the mempool that `fid`
+     *                sent itself; one from somebody else may never get into a block. They have no birth height.
+     * @return null if the node does not have this method
+     * @throws IOException if the node reports another error
+     */
+    @Nullable
+    public List<Cash> listCashes(String fid, long minConf) throws IOException {
+        // A block between two pages moves cashes, so start again. Blocks are a minute apart.
+        for (int attempt = 0; attempt < 5; attempt++) {
+            Map<String, Cash> cashes = new LinkedHashMap<>();
+            Map<String, Boolean> ownTxs = new HashMap<>();
+            String bestBlockId = null;
+            String after = null;
+            while (true) {
+                Object result = RpcRequest.requestRpc(url, username, password, LISTCASHES,
+                        new RpcRequest(LISTCASHES, new Object[]{fid, CASH_PAGE, after, minConf == 0}));
+                if (result instanceof String error) {
+                    if (error.startsWith(METHOD_NOT_FOUND + ":")) return null;
+                    throw new IOException(error);
+                }
+                if (!(result instanceof Map<?, ?>)) throw new IOException("listcashes returned nothing");
+                CashPage page = new Gson().fromJson(new Gson().toJson(result), CashPage.class);
+                if (bestBlockId == null) bestBlockId = page.bestBlockId;
+                else if (!bestBlockId.equals(page.bestBlockId)) break;
+                for (ListedCash listed : page.cashes) {
+                    if (!listed.mature || listed.mempoolSpendTxId != null || listed.confirmations < minConf) continue;
+                    if (listed.confirmations == 0
+                            && !ownTxs.computeIfAbsent(listed.birthTxId, txId -> isSentBy(txId, fid))) continue;
+                    cashes.put(listed.id, listed.toCash());
+                }
+                if (page.next == null) return new ArrayList<>(cashes.values());
+                after = page.next;
+            }
+        }
+        throw new IOException("New blocks kept coming while the cashes were listed");
+    }
+
+    private static class CashPage {
+        List<ListedCash> cashes;
+        String next;
+        String bestBlockId;
+    }
+
+    private static class ListedCash {
+        String id;
+        String owner;
+        long value;
+        String lockScript;
+        boolean coinbase;
+        String birthTxId;
+        int birthIndex;
+        Long birthHeight;
+        String birthBlockId;
+        Long birthTime;
+        Long cd;
+        long confirmations;
+        boolean mature;
+        String mempoolSpendTxId;
+
+        Cash toCash() {
+            Cash cash = new Cash();
+            cash.setId(id);
+            cash.setOwner(owner);
+            cash.setValue(value);
+            cash.setLockScript(lockScript);
+            // The node does not know other issuers.
+            if (coinbase) cash.setIssuer(Constants.COINBASE);
+            cash.setBirthTxId(birthTxId);
+            cash.setBirthIndex(birthIndex);
+            cash.setBirthHeight(birthHeight);
+            cash.setBirthBlockId(birthBlockId);
+            cash.setBirthTime(birthTime);
+            cash.setLastHeight(birthHeight);
+            cash.setLastTime(birthTime);
+            cash.setCd(cd);
+            cash.setValid(true);
+            return cash;
+        }
+    }
+
+    /** True if the key of `fid` signed every input, so that nobody else can replace the transaction. */
+    private boolean isSentBy(String txId, String fid) {
+        Object tx = RpcRequest.requestRpc(url, username, password, GETRAWTRANSACTION,
+                new RpcRequest(GETRAWTRANSACTION, new Object[]{txId, true}));
+        if (!(tx instanceof Map<?, ?> map) || !(map.get("vin") instanceof List<?> inputs) || inputs.isEmpty()) return false;
+        for (Object input : inputs) {
+            if (!(input instanceof Map<?, ?> in) || !(in.get("scriptSig") instanceof Map<?, ?> script)
+                    || !(script.get("hex") instanceof String hex)) return false;
+            // An input of an ordinary address: a signature, then the public key of 33 bytes.
+            byte[] bytes = Hex.fromHex(hex);
+            int key = bytes.length - 33;
+            if (key < 2 || bytes[key - 1] != 33 || (bytes[0] & 0xff) != key - 2) return false;
+            String signer = KeyTools.pubkeyToFchAddr(Arrays.copyOfRange(bytes, key, bytes.length));
+            // The hashes, because the addresses of test networks have another prefix.
+            if (!Arrays.equals(KeyTools.addrToHash160(fid), KeyTools.addrToHash160(signer))) return false;
+        }
+        return true;
+    }
+
     public UTXO[] listUnspent(){
         ListUnspentParams listUnspentParams = new ListUnspentParams(null, (String[]) null);
         RpcRequest jsonRPC2Request = new RpcRequest(LISTUNSPENT, listUnspentParams.toParams());

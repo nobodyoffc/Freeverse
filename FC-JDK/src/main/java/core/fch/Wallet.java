@@ -21,7 +21,6 @@ import com.google.gson.Gson;
 
 import constants.*;
 import core.crypto.KeyTools;
-import data.nasa.UTXO;
 
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -152,8 +151,9 @@ public class Wallet {
             cashList = ObjectUtils.objectToList(replier.getData(), Cash.class);//DataGetter.getCashList(replier.getData());
             bestHeight = getBestHeight(esClient);
         } else if(nasaClient !=null){
-            UTXO[] utxos = nasaClient.listUnspent(fid, "0", true);
-            cashList = Cash.fromUtxoList(Arrays.asList(utxos));
+            ReplyBody replier = getCashListFromNasaNode(fid, "0", true, nasaClient);
+            if (replier.getCode() != 0) return replier.getMessage();
+            cashList = ObjectUtils.objectToList(replier.getData(), Cash.class);
             bestHeight = nasaClient.getBestHeight();
         }else
             return "No APIP client or ES client to make tx.";
@@ -180,8 +180,9 @@ public class Wallet {
             spendCashList.add(cash);
             fee = calcTxSize(spendCashList.size(), sendToList.size(), opReturnSize);
             valueSum += cash.getValue();
-            Long cd1 = utils.FchUtils.cdd(cash.getValue(), cash.getBirthHeight(), bestHeight);
-            cdSum += cd1;
+            // An unconfirmed cash has no birth height, and no CoinDays yet.
+            if (cash.getBirthHeight() != null)
+                cdSum += utils.FchUtils.cdd(cash.getValue(), cash.getBirthHeight(), bestHeight);
             if (valueSum >= (amount + fee) && cdSum >= cd) break;
         }
 
@@ -262,7 +263,10 @@ public class Wallet {
     public Double getFeeRate() {
         if (apipClient != null) return apipClient.feeRate(RequestMethod.GET, AuthType.FREE);
         if (esClient != null) return calcFeeRate(esClient);
-        if (nasaClient != null) return nasaClient.estimateFee(3);
+        if (nasaClient != null) {
+            Double feeRate = nasaClient.feeRate();
+            if (feeRate != null) return feeRate;
+        }
         return 0.001D;
     }
 
